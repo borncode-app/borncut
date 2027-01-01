@@ -9,6 +9,7 @@ HEVC, VP9, NVDEC, NVENC and MP3 encoding, and its corresponding source attached 
 - Show the time left for the whole export beside the progress.
 - Removed DaVinci Resolve timeline export.
 - Retry YouTube downloads when YouTube asks for a sign-in, then explain if it keeps blocking.
+- Game sound no longer drops out in the preview when shots jump back within the same clip.
 
 ## 1.2.0
 
