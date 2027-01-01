@@ -6,6 +6,7 @@ First public release. Includes BornCut's own smaller FFmpeg build (GPL v2 or lat
 HEVC, VP9, NVDEC, NVENC and MP3 encoding, and its corresponding source attached to each release.
 
 - Clearer YouTube song errors.
+- Show the time left for the whole export beside the progress.
 
 ## 1.2.0
 

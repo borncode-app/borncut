@@ -22,6 +22,7 @@ pub mod beat_sync;
 pub mod beats;
 pub mod cache;
 pub mod classify;
+pub mod export_time;
 pub mod guard;
 pub mod library;
 pub mod media_cache;

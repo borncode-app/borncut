@@ -59,9 +59,10 @@ use borncut_core::music::{
     FetchRequest, FetchedSong, MusicError, fetch_song, find_qjs, find_ytdlp,
     song_duration,
 };
+use borncut_core::export_time::{ExportEstimator, ExportJobWork};
 use borncut_core::profile::TestProfile;
 use borncut_core::render::{
-    RenderOutcome, build_montages, output_file_name, planned_jobs, render_output,
+    RenderOutcome, build_montages, output_file_name, planned_jobs, render_output_tracked,
 };
 use borncut_core::timeline::{TimelineJob, export_timeline};
 use borncut_core::timeline_edit::{TimelineLayout, TrimEdge, normalize_song_markers};
@@ -3909,9 +3910,14 @@ fn export_worker(job: export_job::Run, completion: ComponentCompletion<Message>)
     };
     montages.retain(|montage| !skip.contains(&timeline_label(montage)));
     let total = jobs.len() + montages.len();
+    let mut work: Vec<ExportJobWork> = jobs.iter().map(ExportJobWork::from_job).collect();
+    work.extend(montages.iter().map(|_| ExportJobWork::timeline()));
+    let clock = Instant::now();
+    let mut estimator = ExportEstimator::new(work, 0.0);
     let mut index = 0usize;
-    for job in &jobs {
+    for (job_index, job) in jobs.iter().enumerate() {
         if cancel.is_cancelled() {
+            estimator.cancel(clock.elapsed().as_secs_f64());
             emit(ExportEvent::Cancelled);
             break;
         }
@@ -3919,17 +3925,37 @@ fn export_worker(job: export_job::Run, completion: ComponentCompletion<Message>)
         let label = render_label(job);
         emit(ExportEvent::Started { index, total });
         let progress_completion = completion.clone();
-        let outcome = render_output(job, &cancel, |percent| {
-            let _ = progress_completion
-                .clone()
-                .complete(Message::ExportEvent(run, ExportEvent::Progress { percent }));
+        let mut last_percent = -1.0_f64;
+        let mut last_remaining: Option<String> = None;
+        let outcome = render_output_tracked(job, &cancel, |event| {
+            let now = clock.elapsed().as_secs_f64();
+            estimator.on_event(job_index, event, now);
+            let remaining = estimator.text(now);
+            // Only the redraws the export already had: percent steps, plus a changed estimate.
+            if event.percent != last_percent || remaining != last_remaining {
+                last_percent = event.percent;
+                last_remaining = remaining.clone();
+                let _ = progress_completion.clone().complete(Message::ExportEvent(
+                    run,
+                    ExportEvent::Progress {
+                        percent: event.percent,
+                        remaining,
+                    },
+                ));
+            }
         });
+        estimator.job_finished(
+            job_index,
+            matches!(&outcome, RenderOutcome::Done { .. }),
+            clock.elapsed().as_secs_f64(),
+        );
         match outcome {
             RenderOutcome::Done { .. } => emit(ExportEvent::Done {
                 label,
                 vfr: Vec::new(),
             }),
             RenderOutcome::Cancelled => {
+                estimator.cancel(clock.elapsed().as_secs_f64());
                 emit(ExportEvent::Cancelled);
                 break;
             }
@@ -3944,8 +3970,9 @@ fn export_worker(job: export_job::Run, completion: ComponentCompletion<Message>)
     }
     {
         // A cancel after the last video still has to be reported before a timeline is skipped.
-        for montage in &montages {
+        for (offset, montage) in montages.iter().enumerate() {
             if cancel.is_cancelled() {
+                estimator.cancel(clock.elapsed().as_secs_f64());
                 emit(ExportEvent::Cancelled);
                 break;
             }
@@ -3961,12 +3988,19 @@ fn export_worker(job: export_job::Run, completion: ComponentCompletion<Message>)
                 copy_media: project.export.copy_media,
                 sequence_name: None,
             };
-            match export_timeline(&job, &cancel, &mut |_| {}) {
+            let result = export_timeline(&job, &cancel, &mut |_| {});
+            estimator.job_finished(
+                jobs.len() + offset,
+                result.is_ok(),
+                clock.elapsed().as_secs_f64(),
+            );
+            match result {
                 Ok(report) => emit(ExportEvent::Done {
                     label,
                     vfr: report.vfr_clips,
                 }),
                 Err(error) if error.cancelled => {
+                    estimator.cancel(clock.elapsed().as_secs_f64());
                     emit(ExportEvent::Cancelled);
                     break;
                 }
@@ -3980,6 +4014,7 @@ fn export_worker(job: export_job::Run, completion: ComponentCompletion<Message>)
             }
         }
     }
+    estimator.finish(clock.elapsed().as_secs_f64());
     emit(ExportEvent::Finished);
 }
 

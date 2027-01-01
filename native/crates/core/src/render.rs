@@ -262,7 +262,15 @@ fn cuda_decode_probe(ffmpeg: &Path) -> bool {
         .arg(CUDA_DECODE_THREADS.to_string())
         .arg("-i")
         .arg(&path)
-        .args(["-vf", "hwdownload,format=nv12", "-c:v", "rawvideo", "-f", "null", "-"])
+        .args([
+            "-vf",
+            "hwdownload,format=nv12",
+            "-c:v",
+            "rawvideo",
+            "-f",
+            "null",
+            "-",
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -651,6 +659,26 @@ pub struct RenderJob {
     pub base_name: String,
     /// Platforms published as copies of this render.
     pub aliases: Vec<OutputKind>,
+}
+
+/// Number of encode passes a job will use with its encoder (1 = single pass). Runs the cached
+/// CUDA decode probe, as the render itself would.
+pub fn planned_chunks(job: &RenderJob) -> usize {
+    planned_chunks_for(
+        job.montage.shots.len(),
+        job.encoder,
+        job.kind.is_vertical(),
+        &job.ffmpeg,
+    )
+}
+
+fn planned_chunks_for(shots: usize, encoder: Encoder, vertical: bool, ffmpeg: &Path) -> usize {
+    let tuning = RenderTuning::for_encoder(encoder, decode_mode_for(ffmpeg), vertical);
+    if shots > tuning.chunk_cuts {
+        chunk_ranges(shots, tuning.chunk_cuts).len().max(1)
+    } else {
+        1
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1438,6 +1466,29 @@ pub fn verify_output(
     cap_bytes: Option<u64>,
     cancel: &CancelFlag,
 ) -> Result<OutputInfo, VerifyError> {
+    verify_output_with_progress(
+        ffmpeg,
+        path,
+        expected_duration,
+        width,
+        height,
+        cap_bytes,
+        cancel,
+        &mut |_| {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_output_with_progress(
+    ffmpeg: &Path,
+    path: &Path,
+    expected_duration: f64,
+    width: u32,
+    height: u32,
+    cap_bytes: Option<u64>,
+    cancel: &CancelFlag,
+    on_progress: &mut dyn FnMut(f64),
+) -> Result<OutputInfo, VerifyError> {
     let bytes = fs::metadata(path)
         .map_err(|error| VerifyError::Invalid(format!("Output file not found: {error}")))?
         .len();
@@ -1470,12 +1521,20 @@ pub fn verify_output(
         ));
     }
     // A full decode takes long, so it runs under the same cancel watcher as the encode.
-    let mut args: Vec<OsString> = ["-v", "error", "-xerror", "-i"].map(OsString::from).into();
+    let mut args: Vec<OsString> = [
+        "-v",
+        "error",
+        "-xerror",
+        "-stats",
+        "-stats_period",
+        "0.25",
+        "-i",
+    ]
+    .map(OsString::from)
+    .into();
     args.push(path.as_os_str().to_owned());
-    args.extend(
-        ["-c:v", "rawvideo", "-c:a", "pcm_s16le", "-f", "null", "-"].map(OsString::from),
-    );
-    match run_plan(ffmpeg, &args, path, 0.0, cancel, &mut |_| {}) {
+    args.extend(["-c:v", "rawvideo", "-c:a", "pcm_s16le", "-f", "null", "-"].map(OsString::from));
+    match run_plan(ffmpeg, &args, path, expected_duration, cancel, on_progress) {
         AttemptOutcome::Done => {}
         AttemptOutcome::Cancelled => {
             return Err(VerifyError::Invalid("Cancelled.".to_string()));
@@ -1493,6 +1552,28 @@ pub fn verify_output(
         height: info.height,
         has_audio: info.has_audio,
     })
+}
+
+/// Stage of one render attempt, reported for the export time estimate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderStage {
+    Encode,
+    Mux,
+    Verify,
+    Publish,
+}
+
+/// Progress of one render job. `percent` is the job's overall 0..100 value (never decreasing);
+/// `fraction` is progress within `stage` for the current `attempt`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderProgress {
+    pub percent: f64,
+    pub stage: RenderStage,
+    pub fraction: f64,
+    pub attempt: u32,
+    pub encoder: Encoder,
+    pub frames: i64,
+    pub chunks: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1673,10 +1754,35 @@ pub fn render_output(
     cancel: &CancelFlag,
     mut on_progress: impl FnMut(f64),
 ) -> RenderOutcome {
+    let mut last = -1.0_f64;
+    render_output_tracked(job, cancel, |event| {
+        let percent = event.percent.clamp(0.0, 100.0);
+        if percent > last {
+            last = percent;
+            on_progress(percent);
+        }
+    })
+}
+
+/// Like [`render_output`], reporting the stage, attempt and within-stage fraction of the same
+/// progress callbacks (no extra FFmpeg work). `percent` stays the job's overall 0..100 value.
+pub fn render_output_tracked(
+    job: &RenderJob,
+    cancel: &CancelFlag,
+    mut on_progress: impl FnMut(RenderProgress),
+) -> RenderOutcome {
     let decode = decode_mode_for(&job.ffmpeg);
     let job = &with_rotation(job, cancel);
     let vertical = job.kind.is_vertical();
-    let outcome = render_output_with_tuning(job, cancel, &mut on_progress, &|encoder| {
+    let mut sink = ProgressSink {
+        callback: &mut on_progress,
+        last_percent: 0.0,
+        attempt: 0,
+        encoder: job.encoder,
+        frames: montage_frames(&job.montage).max(0),
+        chunks: 1,
+    };
+    let outcome = render_output_with_tuning(job, cancel, &mut sink, &|encoder| {
         RenderTuning::for_encoder(encoder, decode, vertical)
     });
     // The probe only proves that NVDEC decodes H.264. A source it cannot decode (AV1 on a card
@@ -1685,11 +1791,36 @@ pub fn render_output(
         RenderOutcome::Failed { ref details, .. }
             if decode == DecodeMode::Cuda && is_gpu_decode_error(details) =>
         {
-            render_output_with_tuning(job, cancel, &mut on_progress, &|encoder| {
+            render_output_with_tuning(job, cancel, &mut sink, &|encoder| {
                 RenderTuning::for_encoder(encoder, DecodeMode::Software, vertical)
             })
         }
         outcome => outcome,
+    }
+}
+
+struct ProgressSink<'a> {
+    callback: &'a mut dyn FnMut(RenderProgress),
+    last_percent: f64,
+    attempt: u32,
+    encoder: Encoder,
+    frames: i64,
+    chunks: usize,
+}
+
+impl ProgressSink<'_> {
+    fn emit(&mut self, stage: RenderStage, fraction: f64, percent: f64) {
+        let percent = percent.clamp(0.0, 100.0).max(self.last_percent);
+        self.last_percent = percent;
+        (self.callback)(RenderProgress {
+            percent,
+            stage,
+            fraction: fraction.clamp(0.0, 1.0),
+            attempt: self.attempt,
+            encoder: self.encoder,
+            frames: self.frames,
+            chunks: self.chunks,
+        });
     }
 }
 
@@ -1721,7 +1852,7 @@ fn is_gpu_decode_error(details: &str) -> bool {
 fn render_output_with_tuning(
     job: &RenderJob,
     cancel: &CancelFlag,
-    on_progress: &mut dyn FnMut(f64),
+    sink: &mut ProgressSink,
     tuning_for: &dyn Fn(Encoder) -> RenderTuning,
 ) -> RenderOutcome {
     let fail = |message: String, details: String| RenderOutcome::Failed { message, details };
@@ -1760,7 +1891,6 @@ fn render_output_with_tuning(
         _ => None,
     };
     let mut attempts = 0u32;
-    let mut last_reported = 0.0_f64;
     loop {
         attempts += 1;
         if cancel.is_cancelled() {
@@ -1788,9 +1918,21 @@ fn render_output_with_tuning(
         };
         // Recomputed for the current encoder so an NVENC -> x264 retry changes chunk/decode tuning.
         let tuning = tuning_for(encoder);
+        let chunked = job.montage.shots.len() > tuning.chunk_cuts;
+        sink.attempt += 1;
+        sink.encoder = encoder;
+        sink.frames = montage_frames(&job.montage).max(0);
+        sink.chunks = if chunked {
+            chunk_ranges(job.montage.shots.len(), tuning.chunk_cuts)
+                .len()
+                .max(1)
+        } else {
+            1
+        };
+        sink.emit(RenderStage::Encode, 0.0, sink.last_percent);
         let attempt_output = work.path.join(format!("attempt-{attempts}.mp4"));
         // Small montages keep the single-pass graph; large ones render in bounded chunks.
-        let outcome = if job.montage.shots.len() > tuning.chunk_cuts {
+        let outcome = if chunked {
             match run_chunked_attempt(
                 &attempt_job,
                 &work.path,
@@ -1799,8 +1941,7 @@ fn render_output_with_tuning(
                 &attempt_output,
                 tuning,
                 cancel,
-                on_progress,
-                &mut last_reported,
+                sink,
             ) {
                 Ok(outcome) => outcome,
                 Err((message, details)) => return fail(message, details),
@@ -1827,13 +1968,16 @@ fn render_output_with_tuning(
                 );
             }
             let args = materialise_args(&plan.args, &script_path);
+            let mut encode_progress = |percent: f64| {
+                sink.emit(RenderStage::Encode, percent / 100.0, percent);
+            };
             run_plan(
                 &job.ffmpeg,
                 &args,
                 &attempt_output,
                 duration,
                 cancel,
-                on_progress,
+                &mut encode_progress,
             )
         };
         match outcome {
@@ -1842,21 +1986,35 @@ fn render_output_with_tuning(
                 remove_partial_output(&attempt_output);
                 return fail(classify_render_failure(&details), details);
             }
-            AttemptOutcome::Done => {}
+            AttemptOutcome::Done => {
+                if !chunked {
+                    sink.emit(RenderStage::Encode, 1.0, sink.last_percent);
+                }
+            }
         }
-        match verify_output(
-            &job.ffmpeg,
-            &attempt_output,
-            duration,
-            width,
-            height,
-            cap,
-            cancel,
-        ) {
+        sink.emit(RenderStage::Verify, 0.0, sink.last_percent);
+        let verified = {
+            let mut verify_progress = |percent: f64| {
+                let current = sink.last_percent;
+                sink.emit(RenderStage::Verify, percent / 100.0, current);
+            };
+            verify_output_with_progress(
+                &job.ffmpeg,
+                &attempt_output,
+                duration,
+                width,
+                height,
+                cap,
+                cancel,
+                &mut verify_progress,
+            )
+        };
+        match verified {
             Err(VerifyError::Invalid(_)) if cancel.is_cancelled() => {
                 return RenderOutcome::Cancelled;
             }
             Ok(info) => {
+                sink.emit(RenderStage::Verify, 1.0, sink.last_percent);
                 let bytes = fs::metadata(&attempt_output)
                     .map(|meta| meta.len())
                     .unwrap_or(0);
@@ -1864,18 +2022,28 @@ fn render_output_with_tuning(
                 if cancel.is_cancelled() {
                     return RenderOutcome::Cancelled;
                 }
+                sink.emit(RenderStage::Publish, 0.0, sink.last_percent);
                 match publish_output(&attempt_output, &job.out_dir, &job.base_name, &job.kind) {
                     Ok(output) => {
+                        let total = job.aliases.len() + 1;
+                        sink.emit(RenderStage::Publish, 1.0 / total as f64, sink.last_percent);
                         let mut copies = Vec::new();
-                        for alias in &job.aliases {
+                        for (at, alias) in job.aliases.iter().enumerate() {
                             match copy_to_free_name(&output, &job.out_dir, &job.base_name, alias) {
-                                Ok(copy) => copies.push(copy),
+                                Ok(copy) => {
+                                    copies.push(copy);
+                                    sink.emit(
+                                        RenderStage::Publish,
+                                        (at + 2) as f64 / total as f64,
+                                        sink.last_percent,
+                                    );
+                                }
                                 Err(error) => {
                                     return fail("Couldn't save the output.".to_string(), error);
                                 }
                             }
                         }
-                        on_progress(100.0);
+                        sink.emit(RenderStage::Publish, 1.0, 100.0);
                         return RenderOutcome::Done {
                             output,
                             copies,
@@ -1920,15 +2088,6 @@ struct ChunkTask {
     plan: ChunkPlan,
 }
 
-/// Reports a chunked-render progress value in 0..=99, never going backwards (retries included).
-fn report_progress(on_progress: &mut dyn FnMut(f64), last_reported: &mut f64, value: f64) {
-    let value = value.clamp(0.0, 99.0);
-    if value > *last_reported {
-        *last_reported = value;
-        on_progress(value);
-    }
-}
-
 /// Runs one chunked attempt: sequential chunk encodes (at most `tuning.chunk_cuts` cuts each,
 /// aggregated progress by frames) followed by the final concat/mix mux into `attempt_output`.
 /// `Err((message, details))` is reserved for setup errors (missing sources, bad settings).
@@ -1941,8 +2100,7 @@ fn run_chunked_attempt(
     attempt_output: &Path,
     tuning: RenderTuning,
     cancel: &CancelFlag,
-    on_progress: &mut dyn FnMut(f64),
-    last_reported: &mut f64,
+    sink: &mut ProgressSink,
 ) -> Result<AttemptOutcome, (String, String)> {
     let total_frames = montage_frames(&job.montage);
     let ranges = chunk_ranges(job.montage.shots.len(), tuning.chunk_cuts);
@@ -2008,8 +2166,8 @@ fn run_chunked_attempt(
         let mut chunk_progress = |percent: f64| {
             let fraction = (percent / 100.0).clamp(0.0, 1.0);
             let done = base_frames as f64 + fraction * chunk_frames as f64;
-            let overall = (done / total_frames as f64) * 99.0;
-            report_progress(on_progress, last_reported, overall);
+            let overall = (done / total_frames as f64).clamp(0.0, 1.0);
+            sink.emit(RenderStage::Encode, overall, overall * 99.0);
         };
         match run_plan(
             &job.ffmpeg,
@@ -2036,7 +2194,7 @@ fn run_chunked_attempt(
             }
         }
     }
-    report_progress(on_progress, last_reported, 99.0);
+    sink.emit(RenderStage::Encode, 1.0, 99.0);
     let mux_script = work_dir.join(format!("attempt-{attempt}-mux.txt"));
     if let Err(error) = fs::write(&mux_script, &mux_plan.filter_script) {
         return Err((
@@ -2045,17 +2203,22 @@ fn run_chunked_attempt(
         ));
     }
     let mux_args = materialise_args(&mux_plan.args, &mux_script);
-    let mut mux_progress = |_percent: f64| {
-        report_progress(on_progress, last_reported, 99.0);
+    sink.emit(RenderStage::Mux, 0.0, 99.0);
+    let mut mux_progress = |percent: f64| {
+        sink.emit(RenderStage::Mux, percent / 100.0, 99.0);
     };
-    match run_plan(
+    let outcome = run_plan(
         &job.ffmpeg,
         &mux_args,
         attempt_output,
         mux_plan.duration,
         cancel,
         &mut mux_progress,
-    ) {
+    );
+    if matches!(&outcome, AttemptOutcome::Done) {
+        sink.emit(RenderStage::Mux, 1.0, 99.0);
+    }
+    match outcome {
         AttemptOutcome::Done => Ok(AttemptOutcome::Done),
         AttemptOutcome::Cancelled => Ok(AttemptOutcome::Cancelled),
         AttemptOutcome::Failed { details } => Ok(AttemptOutcome::Failed {
@@ -4409,20 +4572,38 @@ mod tests {
             chunk_cuts: RENDER_CHUNK_CUTS,
             ..RenderTuning::for_encoder(encoder, DecodeMode::Software, false)
         };
+        let mut no_progress = |_: RenderProgress| {};
+        let mut single_sink = ProgressSink {
+            callback: &mut no_progress,
+            last_percent: 0.0,
+            attempt: 0,
+            encoder: single_job.encoder,
+            frames: 0,
+            chunks: 1,
+        };
         let single_output = match render_output_with_tuning(
             &single_job,
             &CancelFlag::new(),
-            &mut |_| {},
+            &mut single_sink,
             &render_tuning,
         ) {
             RenderOutcome::Done { output, .. } => output,
             other => panic!("6-cut single-pass render failed: {other:?}"),
         };
         let single_elapsed = started.elapsed();
+        let mut no_chunk_progress = |_: RenderProgress| {};
+        let mut chunked_sink = ProgressSink {
+            callback: &mut no_chunk_progress,
+            last_percent: 0.0,
+            attempt: 0,
+            encoder: chunked_job.encoder,
+            frames: 0,
+            chunks: 1,
+        };
         let chunked_output = match render_output_with_tuning(
             &chunked_job,
             &CancelFlag::new(),
-            &mut |_| {},
+            &mut chunked_sink,
             &render_tuning,
         ) {
             RenderOutcome::Done { output, .. } => output,

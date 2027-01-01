@@ -5,12 +5,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
+use borncut_core::export_time::{ExportEstimator, ExportJobWork};
 use borncut_core::music::{FetchRequest, fetch_song, find_qjs, find_ytdlp, validate_youtube_url};
 use borncut_core::profile::TestProfile;
 use borncut_core::render::{
-    RenderOutcome, build_montages, output_file_name, planned_jobs, render_output, validate_bitrate,
-    validate_discord_target,
+    RenderOutcome, build_montages, output_file_name, planned_jobs, render_output_tracked,
+    validate_bitrate, validate_discord_target,
 };
 use borncut_core::timeline::{TimelineJob, export_timeline};
 use borncut_core::tools::install_tools;
@@ -570,17 +572,43 @@ fn cmd_render(args: &[String]) -> Result<u8, String> {
     );
     let cancel = CancelFlag::new();
     let mut failed = false;
-    for job in &jobs {
+    let mut work: Vec<ExportJobWork> = jobs.iter().map(ExportJobWork::from_job).collect();
+    let montages = if project.export.timeline {
+        build_montages(
+            &project,
+            project.export.montage_mode,
+            project.export.single_game,
+        )
+    } else {
+        Vec::new()
+    };
+    work.extend(montages.iter().map(|_| ExportJobWork::timeline()));
+    let clock = Instant::now();
+    let mut estimator = ExportEstimator::new(work, 0.0);
+    for (job_index, job) in jobs.iter().enumerate() {
         let name = output_file_name(&job.base_name, &job.kind);
         eprintln!("Rendering {name}");
         let mut last = -1i32;
-        let outcome = render_output(job, &cancel, |percent| {
-            let stepped = percent as i32;
-            if stepped != last {
+        let mut last_left: Option<String> = None;
+        let outcome = render_output_tracked(job, &cancel, |event| {
+            let now = clock.elapsed().as_secs_f64();
+            estimator.on_event(job_index, event, now);
+            let stepped = event.percent as i32;
+            let left = estimator.text(now);
+            if stepped != last || left != last_left {
                 last = stepped;
-                eprint!("\r  {stepped}%");
+                last_left = left.clone();
+                match left {
+                    Some(left) => eprint!("\r  {stepped}%  {left}"),
+                    None => eprint!("\r  {stepped}%"),
+                }
             }
         });
+        estimator.job_finished(
+            job_index,
+            matches!(outcome, RenderOutcome::Done { .. }),
+            clock.elapsed().as_secs_f64(),
+        );
         match outcome {
             RenderOutcome::Done {
                 output,
@@ -604,6 +632,7 @@ fn cmd_render(args: &[String]) -> Result<u8, String> {
                 }
             }
             RenderOutcome::Cancelled => {
+                estimator.cancel(clock.elapsed().as_secs_f64());
                 eprintln!();
                 println!("Cancelled: {name}");
                 failed = true;
@@ -620,12 +649,7 @@ fn cmd_render(args: &[String]) -> Result<u8, String> {
     }
     if project.export.timeline {
         let app = project.export.timeline_app;
-        let montages = build_montages(
-            &project,
-            project.export.montage_mode,
-            project.export.single_game,
-        );
-        for montage in &montages {
+        for (offset, montage) in montages.iter().enumerate() {
             let job = TimelineJob {
                 project: &project,
                 montage,
@@ -635,7 +659,13 @@ fn cmd_render(args: &[String]) -> Result<u8, String> {
                 copy_media: project.export.copy_media,
                 sequence_name: None,
             };
-            match export_timeline(&job, &cancel, &mut |_| {}) {
+            let result = export_timeline(&job, &cancel, &mut |_| {});
+            estimator.job_finished(
+                jobs.len() + offset,
+                result.is_ok(),
+                clock.elapsed().as_secs_f64(),
+            );
+            match result {
                 Ok(report) => {
                     println!(
                         "Timeline: {} ({} shots)",
@@ -662,6 +692,7 @@ fn cmd_render(args: &[String]) -> Result<u8, String> {
             }
         }
     }
+    estimator.finish(clock.elapsed().as_secs_f64());
     Ok(if failed { 1 } else { 0 })
 }
 

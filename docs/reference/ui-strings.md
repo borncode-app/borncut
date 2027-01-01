@@ -101,7 +101,7 @@ Left column order: **Name**, **Outputs**, **Song**, **Levels**, **Output folder*
 
 | Where | Text |
 | --- | --- |
-| Running | `Exporting {name}`, `{percent}%`, `Cancel` |
+| Running | `Exporting {name}`, `{percent}%`, time left `45 s left` / `2 min 15 s left` / `1 h 5 min left` (or `Finishing`; absent until known, cleared on cancel/failure/done), `Cancel` |
 | Done | `Exported {name}` (plus `. Not 60 fps: {files}`), `Open folder`, dismiss |
 | Failed | `{name}: {message}`, `Retry`, `Open folder` when something was made, dismiss |
 | Close while running | `Stop the export and close?`, `Stop and close`, `Keep exporting` |
@@ -136,7 +136,7 @@ Left column order: **Name**, **Outputs**, **Song**, **Levels**, **Output folder*
 | --- | --- |
 | `scan` | stderr `Scanning {i}/{n}: {name}`; stdout `Added {a} files ({b} already in the project).`, `Skipped {k} non-video files.`, `Failed: {name}: {message}`, three group lines `{Game}: {files} files, {shots} shots, {missing} missing[ [off]]`, `Project: {path}` |
 | `analyze` | stderr `{name} {i}/{n}: {percent}`; stdout `{Game}: analyzed {n}, added {k} shots and {m} events[, {a} already analyzed][, {c} from cache]`; `No shot detector for {Game} yet. No shots were changed.`; `Test profile (not real detection): analyzed …, added … shots and … events[ (N from cache)]`; `Failed: …`; group lines |
-| `render` | options `--name <text>`, `--youtube --tiktok --instagram --facebook --vertical` (`--vertical` = TikTok), `--quality standard\|high\|highest`, `--bitrate <Mbps>` (5-50, overrides quality, Instagram caps at 25); `Encoder: {encoder} \| Output folder: {dir}`; per task stderr `Rendering {file}`, `Done: {path} ({size}) with {encoder} in {n} attempt(s)` and `  Copied: {path}` for each identical vertical platform copied from that render; `Failed: {name}: {message}` / `Cancelled: {name}`; `Timeline: {path} ({n} shots)`, `  Copied media: {dir} ({size})`, `  Note: {clip} is not 60 fps; cuts may need checking in the editor.`; `Timeline failed: …` |
+| `render` | options `--name <text>`, `--youtube --tiktok --instagram --facebook --vertical` (`--vertical` = TikTok), `--quality standard\|high\|highest`, `--bitrate <Mbps>` (5-50, overrides quality, Instagram caps at 25); `Encoder: {encoder} \| Output folder: {dir}`; per task stderr `Rendering {file}`, progress `  {percent}%` plus `  {time left}` once known, `Done: {path} ({size}) with {encoder} in {n} attempt(s)` and `  Copied: {path}` for each identical vertical platform copied from that render; `Failed: {name}: {message}` / `Cancelled: {name}`; `Timeline: {path} ({n} shots)`, `  Copied media: {dir} ({size})`, `  Note: {clip} is not 60 fps; cuts may need checking in the editor.`; `Timeline failed: …` |
 | `export-timeline` | options include `--name <text>`; `Timeline: {path} ({n} shots)`, the app note from `timeline::app_note` (`Premiere Pro: File > Import`, `VEGAS Pro: File > Import > Final Cut Pro 7/DaVinci Resolve (*.xml)`, `DaVinci Resolve: File > Import Timeline`), optional `Copied media` and VFR `Note:` lines |
 | `get-yt-dlp` | progress lines (`Checking releases.`, `Downloading yt-dlp …%`, …), then `yt-dlp {version} -> {path}` and `QuickJS {version} -> {path}` |
 | Errors | plain sentence on stderr; exit 2 for usage errors, 1 for failed work (or one or more failed items); `help` / `--help`, `--version` |

@@ -31,6 +31,8 @@ pub(crate) enum ExportEvent {
     },
     Progress {
         percent: f64,
+        /// Time left for the whole export, e.g. `2 min 15 s left`, or `None` when not known.
+        remaining: Option<String>,
     },
     /// An output is finished; `label` names it so that Retry does not make it again.
     Done {
@@ -62,6 +64,7 @@ struct Job {
     index: usize,
     total: usize,
     percent: f64,
+    remaining: Option<String>,
     /// Outputs finished, over every attempt.
     done: HashSet<String>,
     vfr: Vec<String>,
@@ -139,6 +142,7 @@ impl ExportJobs {
             index: 0,
             total: 0,
             percent: 0.0,
+            remaining: None,
             done: done.clone(),
             vfr: Vec::new(),
             failures: Vec::new(),
@@ -179,8 +183,12 @@ impl ExportJobs {
             ExportEvent::Started { index, total } => {
                 (job.index, job.total, job.percent) = (index, total, 0.0);
             }
-            ExportEvent::Progress { percent } => job.percent = percent,
+            ExportEvent::Progress { percent, remaining } => {
+                job.percent = percent;
+                job.remaining = remaining;
+            }
             ExportEvent::Done { label, vfr } => {
+                job.remaining = None;
                 job.done.insert(label);
                 job.vfr.extend(vfr);
             }
@@ -188,8 +196,14 @@ impl ExportJobs {
                 label,
                 message,
                 details,
-            } => job.failures.push((label, message, details)),
-            ExportEvent::Cancelled => job.cancelled = true,
+            } => {
+                job.remaining = None;
+                job.failures.push((label, message, details));
+            }
+            ExportEvent::Cancelled => {
+                job.remaining = None;
+                job.cancelled = true;
+            }
             ExportEvent::Finished => {
                 if job.cancelled || job.cancel.is_cancelled() {
                     job.state = State::Cancelled;
@@ -268,6 +282,9 @@ impl App {
                         .width(36.0)
                         .into(),
                 );
+                if let Some(remaining) = &job.remaining {
+                    actions.push(line(remaining.clone()).into());
+                }
                 actions.push(
                     Button::new()
                         .content("Cancel")
@@ -474,7 +491,31 @@ mod tests {
         let run = jobs.start(snapshot("a", &Project::default())).unwrap();
         assert_eq!(jobs.percent(), None);
         jobs.on_event(run.run, ExportEvent::Started { index: 2, total: 4 });
-        jobs.on_event(run.run, ExportEvent::Progress { percent: 50.0 });
+        jobs.on_event(
+            run.run,
+            ExportEvent::Progress {
+                percent: 50.0,
+                remaining: Some("45 s left".to_string()),
+            },
+        );
         assert_eq!(jobs.percent(), Some(37.0));
+        assert_eq!(
+            jobs.job.as_ref().unwrap().remaining.as_deref(),
+            Some("45 s left")
+        );
+        jobs.on_event(run.run, ExportEvent::Started { index: 3, total: 4 });
+        jobs.on_event(
+            run.run,
+            ExportEvent::Progress {
+                percent: 10.0,
+                remaining: Some("Finishing".to_string()),
+            },
+        );
+        assert_eq!(
+            jobs.job.as_ref().unwrap().remaining.as_deref(),
+            Some("Finishing")
+        );
+        jobs.on_event(run.run, done("third"));
+        assert_eq!(jobs.job.as_ref().unwrap().remaining, None);
     }
 }
