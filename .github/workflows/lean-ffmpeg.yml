@@ -1,0 +1,100 @@
+name: Lean FFmpeg
+
+# Manual/push cross-build of the lean ffmpeg.exe and corresponding-source bundle.
+# Run when changing FFmpeg; releases use the committed binary and pinned source asset.
+#
+# To update FFmpeg (full details in docs/integrations/ffmpeg.md):
+#   1. Run this workflow on lean-ffmpeg and wait for both jobs to pass.
+#   2. Download the `lean-ffmpeg` (ffmpeg.exe) and `lean-ffmpeg-source`
+#      (BornCut-FFmpeg-source.zip) artifacts from the run and record their SHA-256 hashes.
+#   3. Publish BornCut-FFmpeg-source.zip as an asset named
+#      BornCut-FFmpeg-source.zip on an immutable non-v* GitHub release (for example
+#      ffmpeg-9.1-<build>); this does not trigger the release workflow or replace an app release.
+#   4. Put ffmpeg.exe in the repository root and update installer/ffmpeg.sha256.
+#      Commit the regenerated installer/licenses files together with it.
+#   5. Never ship a new binary with an old source bundle.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lean-ffmpeg
+    paths:
+      - 'tools/lean-ffmpeg/**'
+      - '.github/workflows/lean-ffmpeg.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build MinGW cross-build image
+        run: docker build --platform linux/amd64 -t born-lean-ffmpeg-builder -f tools/lean-ffmpeg/Dockerfile tools/lean-ffmpeg
+
+      # Runs before the root container build so build/lean and dist stay writable by the runner.
+      - name: Build corresponding-source bundle
+        run: python3 tools/lean-ffmpeg/make-source-bundle.py
+
+      - name: Cross-build lean ffmpeg.exe
+        run: docker run --rm --name borncut-lean-ffmpeg -v "$PWD:/work" -w /work -e JOBS=4 born-lean-ffmpeg-builder bash tools/lean-ffmpeg/build.sh
+
+      # These steps read root-owned build/lean outputs from the container but only
+      # write runner-owned installer/licenses files (and no bytecode), so the
+      # container's ownership cannot block the notice check.
+      - name: Check clean-build notices match committed files
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 tools/lean-ffmpeg/scan-notice-sources.py --check
+          python3 tools/lean-ffmpeg/make-notices.py
+          if ! git diff --exit-code -- installer/licenses; then
+            echo "::error::installer/licenses differs from make-notices.py output for this clean build"
+            exit 1
+          fi
+
+      - name: Report artifacts
+        run: |
+          ls -l dist/lean/ffmpeg.exe dist/BornCut-FFmpeg-source.zip
+          sha256sum dist/lean/ffmpeg.exe dist/BornCut-FFmpeg-source.zip
+
+      - name: Verify corresponding-source bundle
+        shell: pwsh
+        run: ./tools/lean-ffmpeg/verify-source-bundle.ps1 -Path dist/BornCut-FFmpeg-source.zip
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lean-ffmpeg
+          path: dist/lean/ffmpeg.exe
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload corresponding-source artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lean-ffmpeg-source
+          path: dist/BornCut-FFmpeg-source.zip
+          if-no-files-found: error
+          overwrite: true
+
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lean-ffmpeg
+          path: dist/lean
+
+      - name: Smoke-test ffmpeg.exe
+        shell: pwsh
+        run: ./tools/lean-ffmpeg/smoke-test.ps1 -Ffmpeg dist/lean/ffmpeg.exe

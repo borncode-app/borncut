@@ -9,6 +9,7 @@ native/target/
 # ===============================
 # Build outputs
 # ===============================
+/build/
 /dist/
 /dist-timeline/
 /dist-[0-9]*/
