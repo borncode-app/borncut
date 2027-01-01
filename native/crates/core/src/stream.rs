@@ -263,62 +263,26 @@ pub fn lookup_args(qjs: &Path, id: &str, quick: bool) -> Vec<OsString> {
 
 /// A short message for yt-dlp's error output.
 pub fn classify_failure(output: &str) -> StreamError {
-    let lower = output.to_ascii_lowercase();
-    let has = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
+    use crate::ytdlp::{self, Failure};
+    let details = tail_of(output, 2000);
     let unavailable =
-        |message: &str| StreamError::new(ErrorKind::Unavailable, message, tail_of(output, 2000));
-    if has(&[
-        "no space left",
-        "not enough space",
-        "disk full",
-        "disk is full",
-    ]) {
-        StreamError::new(
-            ErrorKind::Failed,
-            "Not enough disk space.",
-            tail_of(output, 2000),
-        )
-    } else if has(&["private video", "video is private"]) {
-        unavailable("This video is private.")
-    } else if has(&["members-only", "members only", "join this channel"]) {
-        unavailable("This video is for members only.")
-    } else if has(&["confirm your age", "age-restricted", "age restricted"]) {
-        unavailable("Age-restricted videos aren't supported.")
-    } else if has(&["will begin", "premieres in", "not yet started"]) {
-        unavailable("This stream hasn't started.")
-    } else if has(&[
-        "has been removed",
-        "video unavailable",
-        "no longer available",
-    ]) {
-        unavailable("This video is not available.")
-    } else if has(&["sign in", "not a bot"]) {
-        unavailable("YouTube refused this video without a sign-in.")
-    } else if has(&[
-        "getaddrinfo",
-        "timed out",
-        "connection",
-        "unable to download",
-        "http error 5",
-        "incompleteread",
-    ]) {
-        StreamError::network(tail_of(output, 2000))
-    } else if has(&[
-        "nsig",
-        "unable to extract",
-        "player response",
-        "challenge",
-        "requested format is not available",
-        "update to the latest version",
-        "http error 403",
-    ]) {
-        StreamError::new(
+        |message: &str| StreamError::new(ErrorKind::Unavailable, message, details.clone());
+    match ytdlp::classify(output) {
+        Failure::DiskFull => StreamError::new(ErrorKind::Failed, "Not enough disk space.", details),
+        Failure::Private => unavailable("This video is private."),
+        Failure::MembersOnly => unavailable("This video is for members only."),
+        Failure::AgeRestricted => unavailable("Age-restricted videos aren't supported."),
+        Failure::NotStarted => unavailable("This stream hasn't started."),
+        Failure::Live => unavailable("This stream is still live."),
+        Failure::TooLong | Failure::TooLarge | Failure::Other => StreamError::failed(details),
+        Failure::Unavailable => unavailable("This video is not available."),
+        Failure::SignIn => unavailable("YouTube refused this video without a sign-in."),
+        Failure::Network => StreamError::network(details),
+        Failure::NeedsUpdate => StreamError::new(
             ErrorKind::NeedsUpdate,
             "Update yt-dlp and try again.",
-            tail_of(output, 2000),
-        )
-    } else {
-        StreamError::failed(tail_of(output, 2000))
+            details,
+        ),
     }
 }
 

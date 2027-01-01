@@ -41,6 +41,7 @@ pub mod timeline_edit;
 pub mod timeline_media;
 pub mod tools;
 pub mod valorant;
+mod ytdlp;
 
 pub use analyze::{
     AnalyzeProgress, AnalyzeSummary, analyze_files, analyze_project, default_analyze_jobs,

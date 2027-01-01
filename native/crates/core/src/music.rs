@@ -610,71 +610,45 @@ fn resolve_cached_title(
 
 /// Classifies yt-dlp output into a short user message and whether updating may fix it.
 pub fn classify_ytdlp_failure(output: &str) -> (&'static str, MusicErrorKind) {
-    let lower = output.to_ascii_lowercase();
-    let looks_like_extractor = [
-        "nsig",
-        "unable to extract",
-        "javascript runtime",
-        "js runtime",
-        "player response",
-        "n challenge",
-        "signature extraction",
-        "requested format is not available",
-        "failed to decrypt",
-        "update to the latest version",
-        "po_token",
-        "challenge",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle));
-    if looks_like_extractor {
-        return (
-            "yt-dlp could not read this video. Update yt-dlp and try again.",
-            MusicErrorKind::NeedsUpdate,
-        );
-    }
-    if lower.contains("is live") || lower.contains("live stream") || lower.contains("premieres") {
-        return (
+    use crate::ytdlp::{self, Failure};
+    match ytdlp::classify(output) {
+        Failure::DiskFull => ("Not enough disk space.", MusicErrorKind::Failed),
+        Failure::Private => ("This video is private.", MusicErrorKind::Failed),
+        Failure::MembersOnly => ("This video is for members only.", MusicErrorKind::Failed),
+        Failure::AgeRestricted => (
+            "Age-restricted videos aren't supported.",
+            MusicErrorKind::Failed,
+        ),
+        Failure::NotStarted | Failure::Live => (
             "Live streams are not supported.",
             MusicErrorKind::LiveOrTooLong,
-        );
-    }
-    if lower.contains("didn't pass filter")
-        || lower.contains("does not pass filter")
-        || lower.contains("match-filter")
-        || lower.contains("match filter")
-    {
-        return (
+        ),
+        Failure::TooLong => (
             "The song is too long. Choose a video up to 20 minutes.",
             MusicErrorKind::LiveOrTooLong,
-        );
-    }
-    if lower.contains("max-filesize")
-        || lower.contains("larger than max")
-        || lower.contains("file is larger")
-    {
-        return ("The song file is too large.", MusicErrorKind::LiveOrTooLong);
-    }
-    if lower.contains("sign in") || lower.contains("not a bot") || lower.contains("cookies") {
-        return (
+        ),
+        Failure::TooLarge => ("The song file is too large.", MusicErrorKind::LiveOrTooLong),
+        Failure::Unavailable => ("This video is not available.", MusicErrorKind::Failed),
+        Failure::SignIn => (
             "YouTube refused this video without a sign-in.",
             MusicErrorKind::Failed,
-        );
+        ),
+        Failure::Network => ("Network error.", MusicErrorKind::Failed),
+        Failure::NeedsUpdate => (
+            "yt-dlp could not read this video. Update yt-dlp and try again.",
+            MusicErrorKind::NeedsUpdate,
+        ),
+        Failure::Other => {
+            if output.to_ascii_lowercase().contains("unsupported url") {
+                (
+                    "This link is not a supported video.",
+                    MusicErrorKind::Failed,
+                )
+            } else {
+                ("Couldn't fetch the song.", MusicErrorKind::Failed)
+            }
+        }
     }
-    if lower.contains("video unavailable")
-        || lower.contains("private video")
-        || lower.contains("has been removed")
-        || lower.contains("not available")
-    {
-        return ("This video is not available.", MusicErrorKind::Failed);
-    }
-    if lower.contains("unsupported url") {
-        return (
-            "This link is not a supported video.",
-            MusicErrorKind::Failed,
-        );
-    }
-    ("Couldn't fetch the song.", MusicErrorKind::Failed)
 }
 
 struct TempSongDir {
@@ -1236,30 +1210,47 @@ mod tests {
 
     #[test]
     fn failure_text_maps_to_actionable_messages() {
-        let (message, kind) = classify_ytdlp_failure(
-            "ERROR: [youtube] x: Unable to extract nsig function; please update",
-        );
+        let bot_check = "[youtube] [jsc:quickjs] Solving JS challenges using quickjs: x\n\
+            WARNING: [youtube] [jsc:quickjs] Failed to load JS runtime warning: x\n\
+            ERROR: [youtube] x: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication.\n";
+        let (message, kind) = classify_ytdlp_failure(bot_check);
+        assert_eq!(kind, MusicErrorKind::Failed);
+        assert!(message.contains("sign-in"), "{message}");
+
+        let forbidden = "[youtube] Extracting URL: https://www.youtube.com/watch?v=x\n\
+            ERROR: [youtube] x: Unable to download webpage: HTTP Error 403: Forbidden\n";
+        let (message, kind) = classify_ytdlp_failure(forbidden);
         assert_eq!(kind, MusicErrorKind::NeedsUpdate);
-        assert!(message.contains("Update yt-dlp"));
+        assert!(message.contains("Update yt-dlp"), "{message}");
+
+        let offline = "[youtube] Extracting URL: https://www.youtube.com/watch?v=x\n\
+            ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>\n";
+        let (message, kind) = classify_ytdlp_failure(offline);
+        assert_eq!(kind, MusicErrorKind::Failed);
+        assert_eq!(message, "Network error.");
+
+        let too_long = "[youtube] Extracting URL: https://www.youtube.com/watch?v=x\n\
+            [download] Skipping x. It didn't pass filter: !is_live & duration > 0 & duration <= 1200\n";
+        let (message, kind) = classify_ytdlp_failure(too_long);
+        assert_eq!(kind, MusicErrorKind::LiveOrTooLong);
+        assert!(message.contains("too long"), "{message}");
+
+        let nsig = "ERROR: [youtube] x: Unable to extract nsig function code from JS player; \
+            please report this issue on https://github.com/yt-dlp/yt-dlp/issues?q= at https://github.com/yt-dlp/yt-dlp/issues\n";
+        let (message, kind) = classify_ytdlp_failure(nsig);
+        assert_eq!(kind, MusicErrorKind::NeedsUpdate);
+        assert!(message.contains("Update yt-dlp"), "{message}");
+
         let (message, kind) =
             classify_ytdlp_failure("ERROR: [youtube] x: This live event will begin in 2 hours");
         assert_eq!(kind, MusicErrorKind::LiveOrTooLong);
         assert!(message.contains("Live"));
-        let (message, kind) = classify_ytdlp_failure(
-            "ERROR: [youtube] x: Video duration is longer than 1200 seconds, skipping",
-        );
-        let _ = (message, kind);
-        let (message, kind) = classify_ytdlp_failure(
-            "ERROR: [youtube] x: Skipping x because it didn't pass filter: !is_live & duration <= 1200",
-        );
-        assert_eq!(kind, MusicErrorKind::LiveOrTooLong);
-        assert!(message.contains("too long"));
         let (message, kind) = classify_ytdlp_failure("ERROR: File is larger than max-filesize");
         assert_eq!(kind, MusicErrorKind::LiveOrTooLong);
         assert!(message.contains("too large"));
-        let (message, kind) = classify_ytdlp_failure("ERROR: Sign in to confirm you're not a bot");
+        let (message, kind) = classify_ytdlp_failure("ERROR: Video unavailable");
         assert_eq!(kind, MusicErrorKind::Failed);
-        assert!(message.contains("sign-in"));
+        assert!(message.contains("not available"));
         let (message, kind) = classify_ytdlp_failure("ERROR: boom");
         assert_eq!(kind, MusicErrorKind::Failed);
         assert_eq!(message, "Couldn't fetch the song.");
