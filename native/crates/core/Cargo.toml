@@ -1,0 +1,28 @@
+[package]
+name = "borncut-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha2 = "0.10"
+windows-sys = { version = "=0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[[bin]]
+name = "fake-ffmpeg"
+path = "tests/bin/fake_ffmpeg.rs"
+
+[[bin]]
+name = "fake-ytdlp"
+path = "tests/bin/fake_ytdlp.rs"

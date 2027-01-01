@@ -1,0 +1,2 @@
+#!/bin/sh
+exec pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/check-release.ps1

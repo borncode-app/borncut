@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="BornCut"
+           Language="1033"
+           Codepage="1252"
+           Version="$(var.Version)"
+           Manufacturer="BornCut"
+           UpgradeCode="{43211B8A-FCC2-4AFC-AF0E-3D37A520267B}">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perUser"
+             Platform="x64"
+             Description="BornCut - turn recorded game clips into montages"
+             Comments="Installs for the current user" />
+    <!-- Update in place: write the new files, then remove the old product, in one rollback-able transaction. -->
+    <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of BornCut is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <!-- No restore point and file costing only: setup starts copying sooner. -->
+    <Property Id="MSIFASTINSTALL" Value="3" />
+    <!-- Always write every file. By default MSI skips unversioned files such as ffmpeg.exe. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <!-- A per-user package cannot remove the older per-machine one, so ask for it to go first. -->
+    <Property Id="PERMACHINEDIR">
+      <RegistrySearch Id="PerMachineInstall" Root="HKLM" Key="Software\BornCut" Name="InstallDir" Type="raw" Win64="yes" />
+    </Property>
+    <Condition Message="Uninstall the BornCut that is installed for all users, then run this setup again.">Installed OR NOT PERMACHINEDIR</Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <!-- Projects and settings live in LocalAppData\BornCut and AppData\BornCut, apart from the program. -->
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserProgramsDir" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="BornCut" />
+        </Directory>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopShortcut" Guid="*">
+          <Shortcut Id="DesktopShortcut"
+                    Name="BornCut"
+                    Description="Turn recorded game clips into montages"
+                    Target="[INSTALLDIR]BornCut.exe"
+                    WorkingDirectory="INSTALLDIR"
+                    Icon="AppIcon.ico" />
+          <RegistryValue Root="HKCU" Key="Software\BornCut" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppMenuFolder" Name="BornCut">
+          <Component Id="StartMenuShortcut" Guid="*">
+            <Shortcut Id="StartMenuShortcut"
+                      Name="BornCut"
+                      Description="Turn recorded game clips into montages"
+                      Target="[INSTALLDIR]BornCut.exe"
+                      WorkingDirectory="INSTALLDIR"
+                      Icon="AppIcon.ico" />
+            <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\BornCut" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="AppRegistry" Guid="*">
+        <RegistryKey Root="HKCU" Key="Software\BornCut">
+          <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        </RegistryKey>
+        <RemoveFolder Id="RemoveInstallDir" Directory="INSTALLDIR" On="uninstall" />
+        <!-- Only ever removed when empty. -->
+        <RemoveFolder Id="RemoveUserPrograms" Directory="UserProgramsDir" On="uninstall" />
+        <RemoveFolder Id="RemoveDirAssets" Directory="dir_assets" On="uninstall" />
+        <RemoveFolder Id="RemoveDirAssetsBrand" Directory="dir_assets_brand" On="uninstall" />
+        <RemoveFolder Id="RemoveDirEnUs" Directory="dir_en_us" On="uninstall" />
+        <RemoveFolder Id="RemoveDirXaml" Directory="dir_Microsoft_UI_Xaml" On="uninstall" />
+        <RemoveFolder Id="RemoveDirXamlAssets" Directory="dir_Microsoft_UI_Xaml_Assets" On="uninstall" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Title="BornCut" Level="1" Description="BornCut application">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="AppRegistry" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <UIRef Id="BornCutUI" />
+  </Product>
+</Wix>

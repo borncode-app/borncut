@@ -1,0 +1,15 @@
+#!/bin/sh
+# Checks each release tag being pushed; pushing one publishes a release.
+while read -r _ local_sha remote_ref _; do
+    case "$remote_ref" in
+        refs/tags/v*) ;;
+        *) continue ;;
+    esac
+    case "$local_sha" in
+        *[!0]*) ;;
+        *) continue ;; # tag deletion
+    esac
+    pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/check-release.ps1 \
+        -Tag "${remote_ref#refs/tags/}" -Commit "$local_sha" </dev/null || exit 1
+done
+exit 0

@@ -1,0 +1,69 @@
+# ===============================
+# Rust
+# ===============================
+native/target/
+**/*.pdb
+**/*.rlib
+**/*.rmeta
+
+# ===============================
+# Build outputs
+# ===============================
+/dist/
+/dist-timeline/
+/dist-[0-9]*/
+/release-[0-9]*/
+/installer/.tools/
+/installer/out/
+/installer/build.log
+
+# ===============================
+# Local binaries (not in git)
+# ===============================
+ffmpeg.exe
+ffprobe.exe
+yt-dlp.exe
+qjs.exe
+
+# ===============================
+# Test / verification outputs and screenshots
+# ===============================
+/test-output/
+/samples/media/
+/screenshots/
+
+# ===============================
+# OS / editor
+# ===============================
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ===============================
+# Local agent settings
+# ===============================
+.claude/settings.json
+.claude/settings.local.json
+
+# Python caches
+__pycache__/
+/dist-timeline-next/
+/dist-timeline-next2/
+/dist-timeline-next3/
+/dist-timeline-next4/
+/dist-timeline-next5/
+/dist-timeline-next6/
+/dist-timeline-next7/
+/dist-timeline-next8/
+/dist-timeline-next9/
+/dist-timeline-next10/
+/dist-timeline-next11/
+/dist-timeline-next12/
+/dist-timeline-next13/
+/dist-timeline-next14/
+/dist-timeline-next15/
+/dist-timeline-next16/

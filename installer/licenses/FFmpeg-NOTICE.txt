@@ -1,0 +1,55 @@
+BornCut runs FFmpeg (ffmpeg.exe) as a separate program. BornCut does not modify it.
+
+Version:  7.1.1-essentials_build-www.gyan.dev, built by Gyan Doshi (https://www.gyan.dev/ffmpeg/builds/)
+Licence:  GNU General Public License version 3, see FFmpeg-LICENSE.txt
+Binary:   ffmpeg.exe from ffmpeg-7.1.1-essentials_build.zip,
+          https://github.com/GyanD/codexffmpeg/releases/tag/7.1.1
+          SHA-256 of ffmpeg.exe: B90225987BDD042CCA09A1EFB5E34E9848F2D1DBF5FBCD388753A44145522997
+Details:  build configuration and library versions, as published with the build, are in
+          FFmpeg-BUILD-README.txt.
+
+FFmpeg comes with no warranty.
+
+Source code of FFmpeg
+  https://github.com/FFmpeg/FFmpeg/commit/db69d06eeeab4f46da15030a80d539efb4503ca8
+
+Source code of the bundled libraries (name, version the publisher records, where)
+  x264 r3204 (commit 373697b467f7cd0af88f1e9e32d4f10540df4687, matched by revision number)
+      https://code.videolan.org/videolan/x264
+  x265 4.1-110-g0e0eee580        https://bitbucket.org/multicoreware/x265_git  commit 0e0eee580
+  AMF v1.4.36.0 (tag v1.4.36)    https://github.com/GPUOpen-LibrariesAndSDKs/AMF
+  aom v3.12.0-20-g20f697ad51     https://aomedia.googlesource.com/aom  commit 20f697ad51
+  AviSynthPlus v3.7.3-211-gb038d022   https://github.com/AviSynth/AviSynthPlus  commit b038d022
+  ffnvcodec n13.0.19.0-1-gf2fb9b3     https://github.com/FFmpeg/nv-codec-headers  commit f2fb9b3
+  freetype VER-2-13-3            https://github.com/freetype/freetype  tag VER-2-13-3
+  fribidi v1.0.16-2-gb28f43b     https://github.com/fribidi/fribidi  commit b28f43b
+  gsm 1.0.22                     https://www.quut.com/gsm/
+  harfbuzz 10.4.0-151-g79c991e1  https://github.com/harfbuzz/harfbuzz  commit 79c991e1
+  lame 3.100                     https://sourceforge.net/projects/lame/files/lame/3.100/
+  libass 0.17.3-79-g1b69955      https://github.com/libass/libass  commit 1b69955
+  libgme 0.6.3                   https://github.com/libgme/game-music-emu  tag 0.6.3
+  opencore-amrnb/-amrwb 0.1.6    https://sourceforge.net/projects/opencore-amr/files/opencore-amr/
+  vo-amrwbenc 0.1.3              https://sourceforge.net/projects/opencore-amr/files/vo-amrwbenc/
+  libssh 0.11.1                  https://www.libssh.org/files/0.11/
+  libtheora 1.1.1                https://downloads.xiph.org/releases/theora/
+  libwebp v1.5.0-12-g1d86819f    https://github.com/webmproject/libwebp  commit 1d86819f
+  oneVPL 2.14                    https://github.com/intel/libvpl  tag v2.14.0
+  openmpt libopenmpt-0.6.22-19-g9ae5dfb5b   https://github.com/OpenMPT/openmpt  commit 9ae5dfb5b
+  opus v1.5.2-73-gc79a9bd1       https://github.com/xiph/opus  commit c79a9bd1
+  rubberband v1.8.1              https://github.com/breakfastquay/rubberband  tag v1.8.1
+  SDL release-2.32.0-15-g22a87a22c    https://github.com/libsdl-org/SDL  commit 22a87a22c
+  speex Speex-1.2.1-45-g4e231b4  https://github.com/xiph/speex  commit 4e231b4
+  srt v1.5.4-25-g697dce0         https://github.com/Haivision/srt  commit 697dce0
+  VAAPI 2.23.0                   https://github.com/intel/libva  tag 2.23.0
+  vidstab v1.1.1-14-gd2d55a8     https://github.com/georgmartius/vid.stab  commit d2d55a8
+  vmaf v3.0.0-107-g4db7c0c8      https://github.com/Netflix/vmaf  commit 4db7c0c8
+  vorbis v1.3.7-10-g84c02369     https://github.com/xiph/vorbis  commit 84c02369
+  vpx v1.15.0-65-g95afae324      https://github.com/webmproject/libvpx  commit 95afae324
+  xvid v1.3.7                    https://downloads.xvid.com/downloads/
+  zeromq 4.3.5                   https://github.com/zeromq/libzmq  tag v4.3.5
+  zimg release-3.0.5-197-g9a9a8ea     https://github.com/sekrit-twc/zimg  commit 9a9a8ea
+
+Not recorded by the publisher
+  No version is given for other parts of the configuration, among them bzip2, zlib, lzma,
+  gmp, gnutls, iconv, libxml2, fontconfig and openjpeg, nor for the libraries these depend on.
+  The build scripts and any patches for this build are not published with it.
