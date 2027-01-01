@@ -2305,8 +2305,8 @@ impl App {
                     let result = fetch_song(&request, &cancel, |progress| {
                         let _ = progress_completion.clone().complete(Message::SongProgress {
                             revision,
-                            phase: progress.phase.label().to_string(),
-                            percent: progress.percent,
+                            phase: progress.text(),
+                            percent: progress.retry.is_none().then_some(progress.percent).flatten(),
                         });
                     });
                     let _ = completion.complete(Message::SongDone(revision, result));

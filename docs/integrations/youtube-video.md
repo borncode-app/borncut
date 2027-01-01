@@ -4,7 +4,7 @@
 
 ## Links and times
 
-`https` links on `youtube.com`, `www.`, `m.`, `music.` and `youtu.be`: `watch?v=`, `/live/`, `/shorts/`, `youtu.be/<id>`. Only the validated video id reaches a command line (`https://www.youtube.com/watch?v=<id>`, after `--`). Times are `1:20:00`, `80:00` or seconds; `t=` fills Start. Live, upcoming, private, members-only, sign-in and age-restricted videos are refused. No cookies, no account.
+`https` links on `youtube.com`, `www.`, `m.`, `music.` and `youtu.be`: `watch?v=`, `/live/`, `/shorts/`, `youtu.be/<id>`. Only the validated video id reaches a command line (`https://www.youtube.com/watch?v=<id>`, after `--`). Times are `1:20:00`, `80:00` or seconds; `t=` fills Start. Live, upcoming, private, members-only and age-restricted videos are refused. A sign-in / not-a-bot challenge is retried automatically (below) before it is refused. No cookies, no account.
 
 ## Download
 
@@ -14,6 +14,10 @@
 4. Without HLS: yt-dlp downloads the chosen formats. A range under 20% of the video uses `--download-sections` (reads at about playback speed); a larger one downloads the whole video and cuts it.
 
 The clip starts at the start of the HLS part holding Start (up to about 6 s early; parts begin with a keyframe, so nothing is re-encoded) and ends at End.
+
+## Sign-in / not-a-bot retries
+
+Lookup and the yt-dlp download path share the retry helper in `crates/core/src/ytdlp.rs` with songs. Only when the classified failure is YouTube's sign-in / not-a-bot challenge, the action retries automatically: at most 4 more times (5 attempts total), pausing 3, 6, 10 and 15 s, with `--sleep-requests 1` added on retries only. The first attempt, all other options and the default client stay the same; no cookies, proxies, tokens or plugins. The YouTube link dialog shows `Trying again (2 of 5)` while the lookup is retried, and the Clips panel download card shows it while the download is retried. `Cancel` acts at once, including during a pause, and leaves no process or temp files. Other failures (private, age, members-only, unavailable, live, too long, offline, extractor) are never retried. After the fifth refused attempt the message is "YouTube is blocking downloads on this network. Try another network or add a file."; Retry runs the download again without updating the tools. One sequential loop runs per user action, never in parallel, with nothing left in the background after a failure.
 
 ## Files
 

@@ -18,16 +18,52 @@ fn main() {
         .map(|arg| arg.replace('\n', "<NL>"))
         .collect::<Vec<_>>()
         .join("\n");
-    let _ = fs::write(dir.join("args.txt"), recorded);
+    let _ = fs::write(dir.join("args.txt"), &recorded);
 
+    let run_number = {
+        let path = dir.join("run_count.txt");
+        let previous = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        let next = previous + 1;
+        let _ = fs::write(&path, next.to_string());
+        next
+    };
+    let _ = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("calls.log"))
+        .and_then(|mut file| writeln!(file, "{}", recorded.replace('\n', " ")));
     let config = fs::read_to_string(dir.join("fake-ytdlp.cfg")).unwrap_or_default();
     let setting = |key: &str| -> Option<String> {
         config
             .lines()
             .find_map(|line| line.strip_prefix(key).map(|rest| rest.to_string()))
     };
-    let mode = setting("mode=").unwrap_or_else(|| "ok".to_string());
+    let mut mode = setting("mode=").unwrap_or_else(|| "ok".to_string());
+    if let Some(item) = setting("sequence=").and_then(|sequence| {
+        sequence
+            .split(',')
+            .nth((run_number - 1) as usize)
+            .map(str::to_string)
+    }) && !item.trim().is_empty()
+    {
+        mode = item.trim().to_string();
+    }
     let id = setting("id=").unwrap_or_else(|| "dQw4w9WgXcQ".to_string());
+    let early_error = |mode: &str| -> Option<String> {
+        match mode {
+            "signin" => Some(format!(
+                "ERROR: [youtube] {id}: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication."
+            )),
+            "private" => Some(format!(
+                "ERROR: [youtube] {id}: Private video. Sign in if you've been granted access to this video"
+            )),
+            "fail" => Some("ERROR: something went wrong while downloading".to_string()),
+            _ => None,
+        }
+    };
     let title = setting("title=").unwrap_or_else(|| "My Song".to_string());
     let duration = setting("duration=")
         .and_then(|value| value.trim().parse::<f64>().ok())
@@ -51,6 +87,10 @@ fn main() {
     };
     // Video downloads (stream.rs): the lookup prints `info.json`, a download writes `source.mp4`.
     if args.iter().any(|arg| arg == "--dump-single-json") {
+        if let Some(error) = early_error(&mode) {
+            eprintln!("{error}");
+            process::exit(1);
+        }
         match fs::read_to_string(dir.join("info.json")) {
             Ok(json) => println!("{}", json.replace(['\r', '\n'], "")),
             Err(_) => {
@@ -61,6 +101,10 @@ fn main() {
         return;
     }
     if args.iter().any(|arg| arg == "--format") {
+        if let Some(error) = early_error(&mode) {
+            eprintln!("{error}");
+            process::exit(1);
+        }
         println!("__BORNCUT_PROG__ 40.0%");
         let _ = std::io::stdout().flush();
         let _ = fs::write(temp_dir.join("source.mp4.part"), b"partial");
@@ -108,6 +152,10 @@ fn main() {
         }
         println!("__BORNCUT_PROG__ 100.0%");
         return;
+    }
+    if let Some(error) = early_error(&mode) {
+        eprintln!("{error}");
+        process::exit(1);
     }
     let meta = format!("__BORNCUT_META__{id}\t{shown_title}\t{duration}");
     let _ = fs::write(dir.join("temp.txt"), temp_dir.display().to_string());

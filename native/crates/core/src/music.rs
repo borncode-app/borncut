@@ -17,6 +17,10 @@ use std::time::{Duration, Instant};
 
 use crate::proc::{CancelWatcher, JobGuard, hidden_command};
 use crate::tools::{LOCAL_QUICKJS_NAME, LOCAL_YTDLP_NAME};
+use crate::ytdlp::{
+    AttemptError, BLOCKED_MESSAGE, RetryError, RetrySchedule, RetryStatus, SLEEP_REQUESTS,
+    with_sign_in_retry,
+};
 use crate::{CancelFlag, local_data_dir, probe_audio_duration, remove_partial_output, tail_of};
 
 /// Longest video accepted as a montage song (20 minutes).
@@ -93,6 +97,25 @@ impl SongPhase {
 pub struct FetchProgress {
     pub phase: SongPhase,
     pub percent: Option<f64>,
+    /// Set while YouTube's sign-in check is being retried: `Trying again (2 of 5)`.
+    pub retry: Option<RetryStatus>,
+}
+
+impl FetchProgress {
+    /// The text shown on the song panel. A retry notice replaces the phase label and percent.
+    pub fn text(&self) -> String {
+        match self.retry {
+            Some(status) => status.text(),
+            None => match self.percent {
+                Some(percent) => format!(
+                    "{} {}%",
+                    self.phase.label(),
+                    percent.round().clamp(0.0, 100.0) as i64
+                ),
+                None => self.phase.label().to_string(),
+            },
+        }
+    }
 }
 
 /// Reads the percent from a yt-dlp progress template value such as ` 45.2%`. Returns `None` for
@@ -319,6 +342,17 @@ pub fn ytdlp_song_args(
     ffmpeg_dir: Option<&Path>,
     temp_dir: &Path,
 ) -> Vec<OsString> {
+    ytdlp_song_args_slow(url, qjs, ffmpeg_dir, temp_dir, false)
+}
+
+/// Song arguments; `retry` adds `--sleep-requests 1` on sign-in retries only.
+fn ytdlp_song_args_slow(
+    url: &str,
+    qjs: &Path,
+    ffmpeg_dir: Option<&Path>,
+    temp_dir: &Path,
+    retry: bool,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
     args.extend(
         [
@@ -339,6 +373,9 @@ pub fn ytdlp_song_args(
     if let Some(dir) = ffmpeg_dir {
         args.push(OsString::from("--ffmpeg-location"));
         args.push(dir.as_os_str().to_owned());
+    }
+    if retry {
+        args.extend(SLEEP_REQUESTS.map(OsString::from));
     }
     args.extend(
         [
@@ -629,10 +666,7 @@ pub fn classify_ytdlp_failure(output: &str) -> (&'static str, MusicErrorKind) {
         ),
         Failure::TooLarge => ("The song file is too large.", MusicErrorKind::LiveOrTooLong),
         Failure::Unavailable => ("This video is not available.", MusicErrorKind::Failed),
-        Failure::SignIn => (
-            "YouTube refused this video without a sign-in.",
-            MusicErrorKind::Failed,
-        ),
+        Failure::SignIn => (BLOCKED_MESSAGE, MusicErrorKind::Failed),
         Failure::Network => ("Network error.", MusicErrorKind::Failed),
         Failure::NeedsUpdate => (
             "yt-dlp could not read this video. Update yt-dlp and try again.",
@@ -682,8 +716,18 @@ pub fn fetch_song(
     cancel: &CancelFlag,
     on_progress: impl FnMut(FetchProgress),
 ) -> Result<FetchedSong, MusicError> {
+    fetch_song_with_schedule(req, cancel, on_progress, &RetrySchedule::standard())
+}
+
+/// Like [`fetch_song`] with an explicit retry schedule (tests inject short pauses).
+pub fn fetch_song_with_schedule(
+    req: &FetchRequest,
+    cancel: &CancelFlag,
+    on_progress: impl FnMut(FetchProgress),
+    schedule: &RetrySchedule,
+) -> Result<FetchedSong, MusicError> {
     let title_dir = req.music_dir.clone();
-    fetch_song_with_title_dir(req, cancel, on_progress, &title_dir)
+    fetch_song_with_title_dir(req, cancel, on_progress, &title_dir, schedule)
 }
 
 fn fetch_song_with_title_dir(
@@ -691,6 +735,7 @@ fn fetch_song_with_title_dir(
     cancel: &CancelFlag,
     mut on_progress: impl FnMut(FetchProgress),
     title_dir: &Path,
+    schedule: &RetrySchedule,
 ) -> Result<FetchedSong, MusicError> {
     let url = validate_youtube_url(&req.url)
         .map_err(|message| MusicError::new(MusicErrorKind::InvalidUrl, message, ""))?;
@@ -704,6 +749,7 @@ fn fetch_song_with_title_dir(
                 on_progress(FetchProgress {
                     phase: SongPhase::Starting,
                     percent: None,
+                    retry: None,
                 });
                 lookup_title(
                     title_lookup_command(req, &requested_id),
@@ -720,6 +766,7 @@ fn fetch_song_with_title_dir(
         on_progress(FetchProgress {
             phase: SongPhase::Saving,
             percent: None,
+            retry: None,
         });
         return Ok(FetchedSong {
             path: existing,
@@ -746,17 +793,65 @@ fn fetch_song_with_title_dir(
             ),
         ));
     }
+    let progress = std::cell::RefCell::new(&mut on_progress);
+    let result = with_sign_in_retry(
+        cancel,
+        schedule,
+        |status| {
+            progress.borrow_mut()(FetchProgress {
+                phase: SongPhase::Starting,
+                percent: None,
+                retry: Some(status),
+            });
+        },
+        |attempt, total| {
+            let retry = (attempt > 1).then_some(RetryStatus { attempt, total });
+            fetch_song_attempt(
+                req,
+                &url,
+                &requested_id,
+                cancel,
+                &mut **progress.borrow_mut(),
+                title_dir,
+                retry,
+            )
+        },
+    );
+    match result {
+        Ok(song) => Ok(song),
+        Err(RetryError::Cancelled) => {
+            Err(MusicError::new(MusicErrorKind::Cancelled, "Cancelled", ""))
+        }
+        Err(RetryError::Other(error)) | Err(RetryError::SignIn(error)) => Err(error),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fetch_song_attempt(
+    req: &FetchRequest,
+    url: &str,
+    requested_id: &str,
+    cancel: &CancelFlag,
+    on_progress: &mut dyn FnMut(FetchProgress),
+    title_dir: &Path,
+    retry: Option<RetryStatus>,
+) -> Result<FetchedSong, AttemptError<MusicError>> {
     let temp = TempSongDir::create().map_err(|error| {
-        MusicError::new(MusicErrorKind::Failed, "Couldn't fetch the song.", error)
+        AttemptError::Other(MusicError::new(
+            MusicErrorKind::Failed,
+            "Couldn't fetch the song.",
+            error,
+        ))
     })?;
     let ffmpeg_dir = req
         .ffmpeg
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty());
-    let args = ytdlp_song_args(&url, &req.qjs, ffmpeg_dir, &temp.path);
+    let args = ytdlp_song_args_slow(url, &req.qjs, ffmpeg_dir, &temp.path, retry.is_some());
     on_progress(FetchProgress {
         phase: SongPhase::Starting,
         percent: None,
+        retry,
     });
     let mut command = hidden_command(&req.ytdlp);
     command
@@ -765,21 +860,21 @@ fn fetch_song_with_title_dir(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|error| {
-        MusicError::new(
+        AttemptError::Other(MusicError::new(
             MusicErrorKind::MissingTools,
             "yt-dlp could not start.",
             error.to_string(),
-        )
+        ))
     })?;
     let job = JobGuard::attach(&child).map(Arc::new);
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(MusicError::new(
+        return Err(AttemptError::Other(MusicError::new(
             MusicErrorKind::Failed,
             "Couldn't fetch the song.",
             "yt-dlp output pipes unavailable",
-        ));
+        )));
     };
     let child = Arc::new(Mutex::new(child));
     let watcher = CancelWatcher::spawn(&child, job, cancel.clone());
@@ -837,6 +932,7 @@ fn fetch_song_with_title_dir(
                                 on_progress(FetchProgress {
                                     phase: SongPhase::Downloading,
                                     percent: Some(percent),
+                                    retry: None,
                                 });
                             }
                             if percent >= 99.9 && !converting {
@@ -844,6 +940,7 @@ fn fetch_song_with_title_dir(
                                 on_progress(FetchProgress {
                                     phase: SongPhase::Converting,
                                     percent: None,
+                                    retry: None,
                                 });
                             }
                         }
@@ -853,6 +950,7 @@ fn fetch_song_with_title_dir(
                             on_progress(FetchProgress {
                                 phase: SongPhase::Converting,
                                 percent: None,
+                                retry: None,
                             });
                         }
                         stdout_tail.push_str(text);
@@ -881,34 +979,37 @@ fn fetch_song_with_title_dir(
         .unwrap_or_default();
     let combined = format!("{stderr_out}\n{stdout_tail}");
     if cancel.is_cancelled() {
-        return Err(MusicError::new(
-            MusicErrorKind::Cancelled,
-            "Cancelled",
-            tail_of(&combined, 4000),
-        ));
+        return Err(AttemptError::Cancelled);
     }
+    let sign_in = crate::ytdlp::classify(&combined) == crate::ytdlp::Failure::SignIn;
     match status {
         Ok(status) if status.success() => {}
         Ok(_) => {
             let (message, kind) = classify_ytdlp_failure(&combined);
-            return Err(MusicError::new(kind, message, tail_of(&combined, 4000)));
+            let error = MusicError::new(kind, message, tail_of(&combined, 4000));
+            return Err(if sign_in {
+                AttemptError::SignIn(error)
+            } else {
+                AttemptError::Other(error)
+            });
         }
         Err(error) => {
-            return Err(MusicError::new(
+            return Err(AttemptError::Other(MusicError::new(
                 MusicErrorKind::Failed,
                 "Couldn't fetch the song.",
                 error.to_string(),
-            ));
+            )));
         }
     }
 
     on_progress(FetchProgress {
         phase: SongPhase::Saving,
         percent: None,
+        retry: None,
     });
-    let (raw_id, raw_title, meta_duration) = meta.ok_or_else(|| {
+    let missing_meta = || {
         let (message, kind) = classify_ytdlp_failure(&combined);
-        MusicError::new(
+        let error = MusicError::new(
             kind,
             if kind == MusicErrorKind::Failed {
                 "Couldn't fetch the song."
@@ -916,16 +1017,22 @@ fn fetch_song_with_title_dir(
                 message
             },
             tail_of(&combined, 4000),
-        )
-    })?;
+        );
+        if sign_in {
+            AttemptError::SignIn(error)
+        } else {
+            AttemptError::Other(error)
+        }
+    };
+    let (raw_id, raw_title, meta_duration) = meta.ok_or_else(missing_meta)?;
     if raw_id != requested_id {
-        return Err(MusicError::new(
+        return Err(AttemptError::Other(MusicError::new(
             MusicErrorKind::Failed,
             "Couldn't fetch the song.",
             format!("yt-dlp reported an unexpected video id: {raw_id}"),
-        ));
+        )));
     }
-    let video_id = requested_id;
+    let video_id = requested_id.to_string();
     let full_title = valid_title(&raw_title);
     let produced = temp.path.join(format!("{video_id}.mp3"));
     let produced = if produced.is_file() {
@@ -945,22 +1052,22 @@ fn fetch_song_with_title_dir(
                     })
             })
             .ok_or_else(|| {
-                MusicError::new(
+                AttemptError::Other(MusicError::new(
                     MusicErrorKind::Failed,
                     "Couldn't fetch the song.",
                     format!(
                         "yt-dlp finished without an MP3 file.\n{}",
                         tail_of(&combined, 4000)
                     ),
-                )
+                ))
             })?
     };
     fs::create_dir_all(&req.music_dir).map_err(|error| {
-        MusicError::new(
+        AttemptError::Other(MusicError::new(
             MusicErrorKind::Failed,
             "Couldn't save the song.",
             format!("{}: {error}", req.music_dir.display()),
-        )
+        ))
     })?;
     // Reuse an existing song for the same video if one appeared meanwhile.
     if let Some(existing) = existing_song(&req.music_dir, &video_id) {
@@ -977,7 +1084,7 @@ fn fetch_song_with_title_dir(
             title,
             duration,
             video_id,
-            source_url: url,
+            source_url: url.to_string(),
             reused: true,
         });
     }
@@ -988,19 +1095,19 @@ fn fetch_song_with_title_dir(
     if let Err(error) = fs::rename(&produced, &target) {
         // Different volume: copy then remove the temp file, never overwriting.
         if target.exists() {
-            return Err(MusicError::new(
+            return Err(AttemptError::Other(MusicError::new(
                 MusicErrorKind::Failed,
                 "Couldn't save the song.",
                 format!("{} already exists.", target.display()),
-            ));
+            )));
         }
         if let Err(copy_error) = fs::copy(&produced, &target) {
             remove_partial_output(&target);
-            return Err(MusicError::new(
+            return Err(AttemptError::Other(MusicError::new(
                 MusicErrorKind::Failed,
                 "Couldn't save the song.",
                 format!("rename failed: {error}; copy failed: {copy_error}"),
-            ));
+            )));
         }
         let _ = fs::remove_file(&produced);
     }
@@ -1013,7 +1120,7 @@ fn fetch_song_with_title_dir(
         title,
         duration,
         video_id,
-        source_url: url,
+        source_url: url.to_string(),
         reused: false,
     })
 }
@@ -1215,7 +1322,7 @@ mod tests {
             ERROR: [youtube] x: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication.\n";
         let (message, kind) = classify_ytdlp_failure(bot_check);
         assert_eq!(kind, MusicErrorKind::Failed);
-        assert!(message.contains("sign-in"), "{message}");
+        assert_eq!(message, BLOCKED_MESSAGE);
 
         let forbidden = "[youtube] Extracting URL: https://www.youtube.com/watch?v=x\n\
             ERROR: [youtube] x: Unable to download webpage: HTTP Error 403: Forbidden\n";
@@ -1324,13 +1431,22 @@ mod tests {
             music_dir: dir.clone(),
             url: "https://youtu.be/dQw4w9WgXcQ".to_string(),
         };
-        let fetch = || fetch_song_with_title_dir(&request, &CancelFlag::new(), |_| {}, &dir);
+        let fetch = || {
+            fetch_song_with_title_dir(
+                &request,
+                &CancelFlag::new(),
+                |_| {},
+                &dir,
+                &RetrySchedule::standard(),
+            )
+        };
         let mut progress = Vec::new();
         let song = fetch_song_with_title_dir(
             &request,
             &CancelFlag::new(),
             |event| progress.push(event),
             &dir,
+            &RetrySchedule::standard(),
         )
         .unwrap();
         assert!(song.reused);
@@ -1342,6 +1458,7 @@ mod tests {
             Some(&FetchProgress {
                 phase: SongPhase::Starting,
                 percent: None,
+                retry: None,
             })
         );
         assert!(read_cached_title(&dir, &song.video_id).is_none());

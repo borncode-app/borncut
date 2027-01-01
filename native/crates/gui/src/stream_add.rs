@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use borncut_core::CancelFlag;
 use borncut_core::music::{find_qjs, find_ytdlp};
 use borncut_core::stream::{
-    ErrorKind, Fetched, Link, Request, StreamError, Tools, VideoInfo, fetch, format_time,
-    free_space, http_fetcher, lookup, parse_link, parse_time,
+    ErrorKind, Fetched, Link, Progress as StreamProgress, Request, StreamError, Tools, VideoInfo,
+    fetch_with_schedule, format_time, free_space, http_fetcher, lookup_with_schedule, parse_link,
+    parse_time,
 };
+use borncut_core::ytdlp::{RetrySchedule, RetryStatus};
 use windows_reactor::*;
 
 use crate::{App, Message, Worker, card, detach_workers, panel::Panel, spawn_worker};
@@ -21,8 +23,9 @@ pub(crate) enum Msg {
     Start(String),
     End(String),
     Looked(u64, Result<VideoInfo, StreamError>),
+    LookupRetry(u64, RetryStatus),
     Closed(bool),
-    Progress(u64, Option<f64>),
+    Progress(u64, StreamProgress),
     Done(u64, Result<Fetched, StreamError>),
     Cancel,
     Retry,
@@ -38,6 +41,7 @@ struct Dialog {
     id: String,
     info: Option<Result<VideoInfo, StreamError>>,
     lookup: Option<(u64, CancelFlag, Worker)>,
+    lookup_retry: Option<RetryStatus>,
 }
 
 #[derive(Clone)]
@@ -54,6 +58,7 @@ struct Job {
     cancel: CancelFlag,
     percent: Option<f64>,
     joining: bool,
+    retry: Option<RetryStatus>,
     worker: Worker,
 }
 
@@ -197,6 +202,7 @@ impl App {
                     && dialog.lookup.as_ref().is_some_and(|(at, ..)| *at == run)
                 {
                     dialog.lookup = None;
+                    dialog.lookup_retry = None;
                     if let Ok(info) = &result
                         && dialog.end.is_empty()
                     {
@@ -205,13 +211,30 @@ impl App {
                     dialog.info = Some(result);
                 }
             }
+            Msg::LookupRetry(run, status) => {
+                if let Some(dialog) = &mut self.stream.dialog
+                    && dialog.lookup.as_ref().is_some_and(|(at, ..)| *at == run)
+                {
+                    dialog.lookup_retry = Some(status);
+                }
+            }
             Msg::Closed(add) => self.stream_closed(add, context),
-            Msg::Progress(run, percent) => {
+            Msg::Progress(run, progress) => {
                 if let Some(job) = &mut self.stream.job
                     && job.run == run
                 {
-                    job.joining = percent.is_none();
-                    job.percent = percent;
+                    match progress {
+                        StreamProgress::Percent(percent) => {
+                            job.joining = percent.is_none();
+                            job.percent = percent;
+                            job.retry = None;
+                        }
+                        StreamProgress::Retrying(status) => {
+                            job.joining = false;
+                            job.percent = None;
+                            job.retry = Some(status);
+                        }
+                    }
                 }
             }
             Msg::Done(run, result) => self.stream_done(run, result, context),
@@ -259,6 +282,7 @@ impl App {
         }
         dialog.id = id.to_string();
         dialog.info = None;
+        dialog.lookup_retry = None;
         dialog.end.clear();
         dialog.start = link
             .as_ref()
@@ -275,7 +299,18 @@ impl App {
         let id = id.to_string();
         let completion = context.completion();
         let worker = spawn_worker(move || {
-            let result = lookup(&tools, &id, &stop);
+            let progress_completion = completion.clone();
+            let result = lookup_with_schedule(
+                &tools,
+                &id,
+                &stop,
+                &RetrySchedule::standard(),
+                |status| {
+                    let _ = progress_completion
+                        .clone()
+                        .complete(Message::Stream(Msg::LookupRetry(run, status)));
+                },
+            );
             let _ = completion.complete(Message::Stream(Msg::Looked(run, result)));
         });
         dialog.lookup = Some((run, cancel, worker));
@@ -353,28 +388,51 @@ impl App {
         let completion = context.completion();
         let worker = spawn_worker(move || {
             let report = completion.clone();
-            let mut last = None;
-            let result = info
-                .map_or_else(|| lookup(&tools, &asked.id, &stop), Ok)
-                .and_then(|info| {
-                    let request = Request {
-                        tools,
-                        info,
-                        start: asked.start,
-                        end: asked.end,
-                        dir: asked.dir,
-                    };
-                    fetch(&request, &http_fetcher(), &stop, |percent| {
-                        // One message per whole percent.
-                        let step = percent.map(|p| p as u32);
-                        if last != Some(step) {
-                            last = Some(step);
-                            let _ = report
-                                .clone()
-                                .complete(Message::Stream(Msg::Progress(run, percent)));
-                        }
-                    })
-                });
+            let mut last: Option<StreamProgress> = None;
+            let mut report_progress = |progress: StreamProgress| {
+                let key = match progress {
+                    StreamProgress::Percent(percent) => {
+                        StreamProgress::Percent(percent.map(|p| p as u32 as f64))
+                    }
+                    StreamProgress::Retrying(status) => StreamProgress::Retrying(status),
+                };
+                if last != Some(key) {
+                    last = Some(key);
+                    let _ = report
+                        .clone()
+                        .complete(Message::Stream(Msg::Progress(run, progress)));
+                }
+            };
+            let looked_up = info.map_or_else(
+                || {
+                    lookup_with_schedule(
+                        &tools,
+                        &asked.id,
+                        &stop,
+                        &RetrySchedule::standard(),
+                        |status| {
+                            report_progress(StreamProgress::Retrying(status));
+                        },
+                    )
+                },
+                Ok,
+            );
+            let result = looked_up.and_then(|info| {
+                let request = Request {
+                    tools,
+                    info,
+                    start: asked.start,
+                    end: asked.end,
+                    dir: asked.dir,
+                };
+                fetch_with_schedule(
+                    &request,
+                    &http_fetcher(),
+                    &stop,
+                    &RetrySchedule::standard(),
+                    report_progress,
+                )
+            });
             let _ = completion.complete(Message::Stream(Msg::Done(run, result)));
         });
         self.stream.job = Some(Job {
@@ -383,6 +441,7 @@ impl App {
             cancel,
             percent: Some(0.0),
             joining: false,
+            retry: None,
             worker,
         });
         self.show_panel(Panel::Clips);
@@ -463,12 +522,20 @@ impl App {
                 .on_click(context.callback(move |()| Message::Stream(make())))
         };
         let (text, percent, running) = if let Some(job) = &self.stream.job {
-            let text = match job.percent {
-                _ if job.joining => "Joining".to_string(),
-                Some(percent) => format!("Downloading {}%", percent.clamp(0.0, 100.0) as u32),
-                None => "Downloading".to_string(),
+            let text = match (job.retry, job.percent) {
+                (Some(status), _) => status.text(),
+                (None, _) if job.joining => "Joining".to_string(),
+                (None, Some(percent)) => {
+                    format!("Downloading {}%", percent.clamp(0.0, 100.0) as u32)
+                }
+                (None, None) => "Downloading".to_string(),
             };
-            (text, job.percent, true)
+            let percent = if job.retry.is_some() {
+                None
+            } else {
+                job.percent
+            };
+            (text, percent, true)
         } else if self.stream.after_tools.is_some() {
             let tools = self.tools_job.as_ref();
             let text = match tools.and_then(|job| job.percent) {
@@ -551,6 +618,9 @@ impl App {
             rows.push(line("Invalid link".to_string()));
         }
         if state.lookup.is_some() {
+            if let Some(status) = &state.lookup_retry {
+                rows.push(line(status.text()));
+            }
             rows.push(
                 ProgressBar::new()
                     .is_indeterminate(true)

@@ -393,13 +393,10 @@ fn resolve_music(value: &str, ffmpeg: &Path) -> Result<MusicRef, String> {
             music_dir: music_dir(),
             url: trimmed.to_string(),
         };
-        // Phases without a measured percent print their label only.
+        // Phases without a measured percent print their label only; retries print the retry line.
         let mut last_line = String::new();
         let fetched = fetch_song(&request, &CancelFlag::new(), |progress| {
-            let line = match progress.percent {
-                Some(percent) => format!("{} {:.0}%", progress.phase.label(), percent),
-                None => progress.phase.label().to_string(),
-            };
+            let line = progress.text();
             if line != last_line {
                 eprint!("\r{line}          ");
                 last_line = line;

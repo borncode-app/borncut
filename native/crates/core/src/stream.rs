@@ -26,6 +26,10 @@ use serde_json::Value;
 
 use crate::music::{YOUTUBE_HOSTS, parse_progress_percent, safe_media_stem};
 use crate::proc::{CancelWatcher, JobGuard, hidden_command, hidden_command_below_normal};
+use crate::ytdlp::{
+    AttemptError, BLOCKED_MESSAGE, Failure, RetryError, RetrySchedule, RetryStatus, SLEEP_REQUESTS,
+    with_sign_in_retry,
+};
 use crate::{CancelFlag, tail_of};
 
 /// Segments downloaded at the same time.
@@ -76,6 +80,15 @@ impl StreamError {
     fn network(details: impl Into<String>) -> Self {
         Self::new(ErrorKind::Network, "Network error.", details)
     }
+}
+
+/// Progress of a video download for the Clips panel card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    /// Download percent, or `None` while joining.
+    Percent(Option<f64>),
+    /// YouTube's sign-in check is being retried: `Trying again (2 of 5)`.
+    Retrying(RetryStatus),
 }
 
 // ---------------------------------------------------------------------------
@@ -252,9 +265,16 @@ fn base_args(qjs: &Path) -> Vec<OsString> {
 /// The lookup arguments. `quick` skips the player script, which takes about 20 s to solve and is
 /// not needed for the HLS formats.
 pub fn lookup_args(qjs: &Path, id: &str, quick: bool) -> Vec<OsString> {
+    lookup_args_slow(qjs, id, quick, false)
+}
+
+fn lookup_args_slow(qjs: &Path, id: &str, quick: bool, retry: bool) -> Vec<OsString> {
     let mut args = base_args(qjs);
     if quick {
         args.extend(["--extractor-args", "youtube:player_skip=js"].map(OsString::from));
+    }
+    if retry {
+        args.extend(SLEEP_REQUESTS.map(OsString::from));
     }
     args.extend(["--dump-single-json", "--"].map(OsString::from));
     args.push(watch_url(id).into());
@@ -276,7 +296,7 @@ pub fn classify_failure(output: &str) -> StreamError {
         Failure::Live => unavailable("This stream is still live."),
         Failure::TooLong | Failure::TooLarge | Failure::Other => StreamError::failed(details),
         Failure::Unavailable => unavailable("This video is not available."),
-        Failure::SignIn => unavailable("YouTube refused this video without a sign-in."),
+        Failure::SignIn => unavailable(BLOCKED_MESSAGE),
         Failure::Network => StreamError::network(details),
         Failure::NeedsUpdate => StreamError::new(
             ErrorKind::NeedsUpdate,
@@ -512,6 +532,17 @@ fn run(
 
 /// Title, length and formats of a video.
 pub fn lookup(tools: &Tools, id: &str, cancel: &CancelFlag) -> Result<VideoInfo, StreamError> {
+    lookup_with_schedule(tools, id, cancel, &RetrySchedule::standard(), |_| {})
+}
+
+/// Like [`lookup`], retrying YouTube's sign-in block with `schedule` and reporting each retry.
+pub fn lookup_with_schedule(
+    tools: &Tools,
+    id: &str,
+    cancel: &CancelFlag,
+    schedule: &RetrySchedule,
+    mut on_retry: impl FnMut(RetryStatus),
+) -> Result<VideoInfo, StreamError> {
     if !valid_id(id) {
         return Err(StreamError::failed("Invalid video id"));
     }
@@ -522,26 +553,49 @@ pub fn lookup(tools: &Tools, id: &str, cancel: &CancelFlag) -> Result<VideoInfo,
             "",
         ));
     }
-    let ask = |quick: bool| -> Result<VideoInfo, StreamError> {
+    let ask = |quick: bool, retry: bool| -> Result<VideoInfo, AttemptError<StreamError>> {
         let mut command = hidden_command(&tools.ytdlp);
-        command.args(lookup_args(&tools.qjs, id, quick));
+        command.args(lookup_args_slow(&tools.qjs, id, quick, retry));
         let mut json = String::new();
-        let (ok, errors) = run(command, cancel, Some(LOOKUP_TIMEOUT), |line| {
+        let (ok, errors) = match run(command, cancel, Some(LOOKUP_TIMEOUT), |line| {
             if line.starts_with('{') && json.is_empty() {
                 json = line.to_string();
             }
-        })?;
+        }) {
+            Ok(result) => result,
+            Err(error) if error.kind == ErrorKind::Cancelled => {
+                return Err(AttemptError::Cancelled);
+            }
+            Err(error) => return Err(AttemptError::Other(error)),
+        };
         if !ok || json.is_empty() {
-            return Err(classify_failure(&errors));
+            let error = classify_failure(&errors);
+            return Err(if crate::ytdlp::classify(&errors) == Failure::SignIn {
+                AttemptError::SignIn(error)
+            } else {
+                AttemptError::Other(error)
+            });
         }
-        parse_info(&json, id)
+        parse_info(&json, id).map_err(AttemptError::Other)
     };
-    match ask(true) {
-        Ok(info) if info.video.playlist.is_some() => Ok(info),
-        Err(error) if matches!(error.kind, ErrorKind::Cancelled | ErrorKind::Unavailable) => {
-            Err(error)
+    let attempt = |number: u32, _total: u32| -> Result<VideoInfo, AttemptError<StreamError>> {
+        let retry = number > 1;
+        match ask(true, retry) {
+            Ok(info) if info.video.playlist.is_some() => Ok(info),
+            Err(AttemptError::Cancelled) => Err(AttemptError::Cancelled),
+            Err(AttemptError::SignIn(error)) => Err(AttemptError::SignIn(error)),
+            Err(AttemptError::Other(error))
+                if matches!(error.kind, ErrorKind::Cancelled | ErrorKind::Unavailable) =>
+            {
+                Err(AttemptError::Other(error))
+            }
+            _ => ask(false, retry),
         }
-        _ => ask(false),
+    };
+    match with_sign_in_retry(cancel, schedule, &mut on_retry, attempt) {
+        Ok(info) => Ok(info),
+        Err(RetryError::Cancelled) => Err(StreamError::cancelled()),
+        Err(RetryError::Other(error)) | Err(RetryError::SignIn(error)) => Err(error),
     }
 }
 
@@ -701,6 +755,21 @@ pub fn fetch(
     cancel: &CancelFlag,
     mut progress: impl FnMut(Option<f64>),
 ) -> Result<Fetched, StreamError> {
+    fetch_with_schedule(request, get, cancel, &RetrySchedule::standard(), |event| {
+        if let Progress::Percent(percent) = event {
+            progress(percent);
+        }
+    })
+}
+
+/// Like [`fetch`], retrying YouTube's sign-in block with `schedule` and reporting each retry.
+pub fn fetch_with_schedule(
+    request: &Request,
+    get: &Fetcher,
+    cancel: &CancelFlag,
+    schedule: &RetrySchedule,
+    mut progress: impl FnMut(Progress),
+) -> Result<Fetched, StreamError> {
     let link = SourceLink {
         url: watch_url(&request.info.id),
         start: request.start,
@@ -767,7 +836,7 @@ pub fn fetch(
             error.to_string(),
         )
     })?;
-    let result = build(request, get, cancel, &work, &mut progress).and_then(|made| {
+    let result = build(request, get, cancel, &work, schedule, &mut progress).and_then(|made| {
         if cancel.is_cancelled() {
             return Err(StreamError::cancelled());
         }
@@ -822,7 +891,8 @@ fn build(
     get: &Fetcher,
     cancel: &CancelFlag,
     work: &Path,
-    progress: &mut dyn FnMut(Option<f64>),
+    schedule: &RetrySchedule,
+    progress: &mut dyn FnMut(Progress),
 ) -> Result<PathBuf, StreamError> {
     let info = &request.info;
     let out = work.join("joined.mp4");
@@ -832,7 +902,7 @@ fn build(
         .as_ref()
         .filter(|_| info.uses_playlists());
     let Some(video_url) = playlists else {
-        return with_ytdlp(request, cancel, work, progress);
+        return with_ytdlp(request, cancel, work, schedule, progress);
     };
     let video = segments(get, video_url, request.start, request.end)?;
     let audio = info
@@ -847,15 +917,17 @@ fn build(
     let mut audio_start = None;
     if let Some(list) = &audio {
         download(get, list, &audio_file, cancel, &mut |done| {
-            progress(Some(done * (1.0 - share) * 100.0));
+            progress(Progress::Percent(Some(done * (1.0 - share) * 100.0)));
         })?;
         audio_start = packed_audio_start(&audio_file);
     }
     let video_file = work.join("video.part");
     download(get, &video, &video_file, cancel, &mut |done| {
-        progress(Some((1.0 - share + done * share) * 100.0));
+        progress(Progress::Percent(Some(
+            (1.0 - share + done * share) * 100.0,
+        )));
     })?;
-    progress(None);
+    progress(Progress::Percent(None));
 
     let mut args: Vec<OsString> = vec!["-i".into(), video_file.clone().into()];
     if audio.is_some() {
@@ -918,6 +990,10 @@ fn media_start(ffmpeg: &Path, file: &Path, cancel: &CancelFlag) -> Result<f64, S
 
 /// The yt-dlp arguments for a video without usable playlists.
 pub fn download_args(request: &Request, work: &Path, section: bool) -> Vec<OsString> {
+    download_args_slow(request, work, section, false)
+}
+
+fn download_args_slow(request: &Request, work: &Path, section: bool, retry: bool) -> Vec<OsString> {
     let info = &request.info;
     let mut args = base_args(&request.tools.qjs);
     let format = match &info.audio {
@@ -937,6 +1013,9 @@ pub fn download_args(request: &Request, work: &Path, section: bool) -> Vec<OsStr
         ]
         .map(OsString::from),
     );
+    if retry {
+        args.extend(SLEEP_REQUESTS.map(OsString::from));
+    }
     args.push(format!("download:{PROG_PREFIX}%(progress._percent_str)s").into());
     args.extend(["--format".into(), format.into()]);
     if let Some(dir) = request.tools.ffmpeg.parent() {
@@ -958,30 +1037,64 @@ fn with_ytdlp(
     request: &Request,
     cancel: &CancelFlag,
     work: &Path,
-    progress: &mut dyn FnMut(Option<f64>),
+    schedule: &RetrySchedule,
+    progress: &mut dyn FnMut(Progress),
 ) -> Result<PathBuf, StreamError> {
     let section = !request.whole() && (request.end - request.start) < request.info.duration * 0.2;
-    let mut command = hidden_command(&request.tools.ytdlp);
-    command.args(download_args(request, work, section));
-    let (ok, errors) = run(command, cancel, None, |line| {
-        if let Some(percent) = line
-            .strip_prefix(PROG_PREFIX)
-            .and_then(parse_progress_percent)
-        {
-            progress(Some(percent));
-        }
-    })?;
-    if !ok {
-        return Err(classify_failure(&errors));
+    let shared = std::cell::RefCell::new(&mut *progress);
+    let result = with_sign_in_retry(
+        cancel,
+        schedule,
+        |status| shared.borrow_mut()(Progress::Retrying(status)),
+        |attempt, total| {
+            let mut command = hidden_command(&request.tools.ytdlp);
+            command.args(download_args_slow(request, work, section, attempt > 1));
+            if attempt > 1 {
+                shared.borrow_mut()(Progress::Retrying(RetryStatus { attempt, total }));
+                let _ = fs::remove_file(work.join("source.mp4"));
+                let _ = fs::remove_file(work.join("source.mp4.part"));
+            }
+            let (ok, errors) = match run(command, cancel, None, |line| {
+                if let Some(percent) = line
+                    .strip_prefix(PROG_PREFIX)
+                    .and_then(parse_progress_percent)
+                {
+                    shared.borrow_mut()(Progress::Percent(Some(percent)));
+                }
+            }) {
+                Ok(result) => result,
+                Err(error) if error.kind == ErrorKind::Cancelled => {
+                    return Err(AttemptError::Cancelled);
+                }
+                Err(error) => return Err(AttemptError::Other(error)),
+            };
+            if !ok {
+                let error = classify_failure(&errors);
+                return Err(if crate::ytdlp::classify(&errors) == Failure::SignIn {
+                    AttemptError::SignIn(error)
+                } else {
+                    AttemptError::Other(error)
+                });
+            }
+            let source = work.join("source.mp4");
+            if !source.is_file() {
+                return Err(AttemptError::Other(StreamError::failed(
+                    "yt-dlp finished without a file",
+                )));
+            }
+            Ok(())
+        },
+    );
+    match result {
+        Ok(()) => {}
+        Err(RetryError::Cancelled) => return Err(StreamError::cancelled()),
+        Err(RetryError::Other(error)) | Err(RetryError::SignIn(error)) => return Err(error),
     }
     let source = work.join("source.mp4");
-    if !source.is_file() {
-        return Err(StreamError::failed("yt-dlp finished without a file"));
-    }
     if section || request.whole() {
         return Ok(source);
     }
-    progress(None);
+    progress(Progress::Percent(None));
     let out = work.join("joined.mp4");
     let args = vec![
         "-ss".into(),

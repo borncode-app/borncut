@@ -53,11 +53,13 @@ yt-dlp.exe --ignore-config --no-playlist --newline --progress
 ```
 
 - The URL is always a separate argument after `--`; no shell is involved (`CREATE_NO_WINDOW`, job object, killed on cancel/close).
+- On retries after a sign-in challenge, `--sleep-requests 1` is added before the other options; the first attempt does not have it.
 - The official `yt-dlp.exe` already contains yt-dlp-ejs, so no separate script bundle is needed. The JavaScript runtime is passed explicitly by full path with `--no-js-runtimes --js-runtimes quickjs:<path>`; `--remote-components` is never enabled, so yt-dlp cannot fetch extra components at runtime.
 - stdout lines are parsed for the metadata record and download percent; stderr is drained on its own thread and kept (tail) for the Details expander.
 - After download, the MP3 is moved into `%LOCALAPPDATA%\BornCut\music\` under a safe name: `<title> [<video id>].mp3`, where the title has reserved characters, control characters and whitespace runs replaced, trailing dots/spaces removed, is capped at 80 characters, and gets a leading `_` when it is a reserved Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`... `LPT9`). The app never overwrites: an existing file for the same video is reused before going to the network.
 - The temp folder (`.part` files, the raw `.m4a`/`.webm`) is removed on success, cancel, failure and window close.
-- Failure classification: invalid URL → "Check the link"; missing tools → "yt-dlp is missing" + Get yt-dlp; outdated extractor / failed JS challenge → "Update yt-dlp"; live/too long → limit message; everything else → "Couldn't fetch the song" with raw output under Details.
+- Failure classification is shared with video clips (`crates/core/src/ytdlp.rs`): invalid URL → "Check the link"; missing tools → "yt-dlp is missing" + Get yt-dlp; outdated extractor / failed JS challenge → "Update yt-dlp"; live/too long → limit message; sign-in / not-a-bot → automatic retry (below); everything else → "Couldn't fetch the song" with raw output under Details.
+- Sign-in / not-a-bot retries: when the classified failure is YouTube's sign-in challenge, the fetch retries automatically, at most 4 more times (5 attempts total), pausing 3, 6, 10 and 15 s and adding `--sleep-requests 1` to the retries only. The first attempt is unchanged; all other options and the default client stay the same, with no cookies, proxies, tokens or plugins. The song panel (and the Song row on the timeline) shows `Trying again (2 of 5)` while retrying (2 to 5). `Cancel` stops at once, including during a pause, and removes the process and temp folder. Other failures (private, age, members-only, unavailable, too long, offline, extractor) are never retried. If all five attempts are refused, the message is "YouTube is blocking downloads on this network. Try another network or add a file." and Retry starts again without updating the tools. The shared retry loop is sequential and leaves nothing running after a failure.
 
 The project stores the audio file path, title, duration and the source URL. The Song card shows only the title and duration (`10:34.7`; no path or path tooltip); if the MP3 is later deleted, the card shows `Missing | {duration}` in red (or `Missing` when the duration is 0) and offers "Fetch again".
 
@@ -73,7 +75,7 @@ Fetched in the GUI on 2026-12-30 with the tools above: `https://www.youtube.com/
 - The result was mixed into the round-2 sample montage (YT, Vertical, Discord and the premiere timeline) and is still the song on the round-3 sample timelines regenerated from `test-output\round3\final\final.json` (see `samples\README.md` and `docs/features/export.md`).
 - Approximate UI timing from polling: progress appeared within 2.5 s, "Converting to MP3" at 12.5 s, ready before 20.5 s. The exact end time was not captured to the millisecond.
 
-Tests use a fake `yt-dlp.exe` (`crates/core/tests/bin/fake_ytdlp.rs`) that records its arguments and drives every failure mode; no test touches the network.
+Tests use a fake `yt-dlp.exe` (`crates/core/tests/bin/fake_ytdlp.rs`) that records its arguments and drives every failure mode, including sign-in sequences with injected short pauses; no test touches the network.
 
 ## Licences
 

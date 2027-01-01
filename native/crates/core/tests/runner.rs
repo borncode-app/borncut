@@ -10,12 +10,15 @@ use std::time::{Duration, Instant};
 use borncut_core::model::{
     ExportSettings, GameId, GameSource, MontageMode, MusicRef, Project, ShotKind, TimelineApp,
 };
-use borncut_core::music::{FetchRequest, MusicErrorKind, SongPhase, fetch_song};
+use borncut_core::music::{
+    FetchRequest, MusicErrorKind, SongPhase, fetch_song, fetch_song_with_schedule,
+};
 use borncut_core::profile::{ApexProfile, GameProfile, TestProfile};
 use borncut_core::render::{
     OutputKind, RenderJob, RenderOutcome, build_montages, planned_jobs, render_output,
 };
 use borncut_core::timeline::{TimelineJob, export_timeline, media_copy_bytes, sequence_frames};
+use borncut_core::ytdlp::{BLOCKED_MESSAGE, RetrySchedule, RetryStatus, SLEEP_REQUESTS};
 use borncut_core::{
     CancelFlag, Encoder, analyze_files, probe_audio_duration, probe_media, scan_into,
 };
@@ -1442,4 +1445,221 @@ fn apex_profile_reports_ffmpeg_failures_and_bad_output() {
     assert_eq!(error.message, "Could not start FFmpeg for video scan");
     assert!(!error.details.is_empty());
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn fast_retry() -> RetrySchedule {
+    RetrySchedule::new(5, [Duration::from_millis(10); 4])
+}
+
+fn fake_calls(root: &Path) -> Vec<String> {
+    fs::read_to_string(root.join("bin").join("calls.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn has_slow_requests(call: &str) -> bool {
+    call.contains("--sleep-requests 1")
+}
+
+#[test]
+fn music_sign_in_retry_passes_on_attempt_three_and_slows_only_retries() {
+    borncut_core::testing::isolate();
+    let root = temp_dir("music-retry-pass");
+    let config = "mode=ok\nsequence=signin,signin\nid=retry123456\ntitle=Retry Song\nduration=30\n";
+    let (ytdlp, qjs) = setup_ytdlp(&root, config);
+    let request = fetch_request(
+        &root,
+        ytdlp,
+        qjs,
+        "https://www.youtube.com/watch?v=retry123456",
+    );
+    let mut events = Vec::new();
+    let song = fetch_song_with_schedule(
+        &request,
+        &CancelFlag::new(),
+        |event| events.push(event),
+        &fast_retry(),
+    )
+    .unwrap();
+    assert_eq!(song.video_id, "retry123456");
+    let calls = fake_calls(&root);
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(!has_slow_requests(&calls[0]), "{}", calls[0]);
+    assert!(has_slow_requests(&calls[1]), "{}", calls[1]);
+    assert!(has_slow_requests(&calls[2]), "{}", calls[2]);
+    let retries: Vec<RetryStatus> = events.iter().filter_map(|event| event.retry).collect();
+    assert!(
+        retries.contains(&RetryStatus {
+            attempt: 2,
+            total: 5
+        }),
+        "{retries:?}"
+    );
+    assert!(
+        retries.contains(&RetryStatus {
+            attempt: 3,
+            total: 5
+        }),
+        "{retries:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event.text() == "Trying again (2 of 5)")
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.text() == "Trying again (1 of 5)")
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn music_sign_in_always_blocked_uses_all_five_attempts_and_returns_the_network_message() {
+    borncut_core::testing::isolate();
+    let root = temp_dir("music-retry-blocked");
+    let config = "mode=signin\nid=blocked1234\ntitle=Blocked\nduration=30\n";
+    let (ytdlp, qjs) = setup_ytdlp(&root, config);
+    let request = fetch_request(
+        &root,
+        ytdlp,
+        qjs,
+        "https://www.youtube.com/watch?v=blocked1234",
+    );
+    let mut events = Vec::new();
+    let error = fetch_song_with_schedule(
+        &request,
+        &CancelFlag::new(),
+        |event| events.push(event),
+        &fast_retry(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, MusicErrorKind::Failed);
+    assert_eq!(error.message, BLOCKED_MESSAGE);
+    assert!(error.message.contains("Try another network or add a file."));
+    let calls = fake_calls(&root);
+    assert_eq!(calls.len(), 5, "{calls:?}");
+    assert!(!has_slow_requests(&calls[0]), "{}", calls[0]);
+    assert!(
+        calls[1..].iter().all(|call| has_slow_requests(call)),
+        "{calls:?}"
+    );
+    for attempt in 2..=5 {
+        let expected = format!("Trying again ({attempt} of 5)");
+        assert!(
+            events.iter().any(|event| event.text() == expected),
+            "{expected}"
+        );
+    }
+    assert!(!root.join("music").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn music_cancel_during_a_retry_pause_is_immediate_and_leaves_nothing() {
+    borncut_core::testing::isolate();
+    let root = temp_dir("music-retry-cancel");
+    let config = "mode=signin\nid=cancelpause\ntitle=Cancel\nduration=30\n";
+    let (ytdlp, qjs) = setup_ytdlp(&root, config);
+    let request = fetch_request(
+        &root,
+        ytdlp,
+        qjs,
+        "https://www.youtube.com/watch?v=cancelpause",
+    );
+    let schedule = RetrySchedule::new(5, [Duration::from_secs(10); 4]);
+    let cancel = CancelFlag::new();
+    let flag = cancel.clone();
+    let watch = root.clone();
+    let timer = std::thread::spawn(move || {
+        let started = Instant::now();
+        while !watch.join("bin").join("calls.log").exists()
+            && started.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        flag.cancel();
+    });
+    let started = Instant::now();
+    let error = fetch_song_with_schedule(&request, &cancel, |_| {}, &schedule).unwrap_err();
+    let _ = timer.join();
+    assert_eq!(error.kind, MusicErrorKind::Cancelled);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "cancel waited for the pause"
+    );
+    assert_eq!(fake_calls(&root).len(), 1, "no retry starts after cancel");
+    assert!(!root.join("music").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn music_other_error_on_attempt_two_stops_without_retrying() {
+    borncut_core::testing::isolate();
+    let root = temp_dir("music-retry-other");
+    let config = "mode=ok\nsequence=signin,private\nid=other123456\ntitle=Other\nduration=30\n";
+    let (ytdlp, qjs) = setup_ytdlp(&root, config);
+    let request = fetch_request(
+        &root,
+        ytdlp,
+        qjs,
+        "https://www.youtube.com/watch?v=other123456",
+    );
+    let mut events = Vec::new();
+    let error = fetch_song_with_schedule(
+        &request,
+        &CancelFlag::new(),
+        |event| events.push(event),
+        &fast_retry(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, MusicErrorKind::Failed);
+    assert_eq!(error.message, "This video is private.");
+    let calls = fake_calls(&root);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(!has_slow_requests(&calls[0]));
+    assert!(has_slow_requests(&calls[1]));
+    assert!(events.iter().any(|event| event.retry
+        == Some(RetryStatus {
+            attempt: 2,
+            total: 5
+        })));
+    assert!(!events.iter().any(|event| event.retry
+        == Some(RetryStatus {
+            attempt: 3,
+            total: 5
+        })));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn music_normal_first_success_makes_one_call_without_slow_requests() {
+    borncut_core::testing::isolate();
+    let root = temp_dir("music-retry-first");
+    let config = "mode=ok\nid=first123456\ntitle=First\nduration=30\n";
+    let (ytdlp, qjs) = setup_ytdlp(&root, config);
+    let request = fetch_request(
+        &root,
+        ytdlp,
+        qjs,
+        "https://www.youtube.com/watch?v=first123456",
+    );
+    let mut events = Vec::new();
+    let song = fetch_song_with_schedule(
+        &request,
+        &CancelFlag::new(),
+        |event| events.push(event),
+        &fast_retry(),
+    )
+    .unwrap();
+    assert_eq!(song.video_id, "first123456");
+    let calls = fake_calls(&root);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(!calls[0].contains(SLEEP_REQUESTS[0]), "{}", calls[0]);
+    assert!(events.iter().all(|event| event.retry.is_none()));
+    let _ = fs::remove_dir_all(&root);
 }
