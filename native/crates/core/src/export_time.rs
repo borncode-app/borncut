@@ -481,7 +481,12 @@ pub fn format_remaining(seconds: f64) -> String {
         return "Finishing".to_string();
     }
     if seconds < 3600.0 {
-        let rounded = ((seconds / 5.0).round() * 5.0) as i64;
+        // Exact seconds under a minute keep the last answer useful; longer answers use 5 s steps.
+        let rounded = if seconds < 60.0 {
+            seconds.round() as i64
+        } else {
+            ((seconds / 5.0).round() * 5.0) as i64
+        };
         if rounded <= 0 {
             return "Finishing".to_string();
         }
@@ -688,8 +693,10 @@ mod tests {
         assert_eq!(format_remaining(0.0), "Finishing");
         assert_eq!(format_remaining(-3.0), "Finishing");
         assert_eq!(format_remaining(f64::NAN), "Finishing");
-        assert_eq!(format_remaining(1.0), "Finishing");
-        assert_eq!(format_remaining(59.0), "1 min left");
+        assert_eq!(format_remaining(0.4), "Finishing");
+        assert_eq!(format_remaining(1.0), "1 s left");
+        assert_eq!(format_remaining(13.4), "13 s left");
+        assert_eq!(format_remaining(59.6), "1 min left");
     }
 
     #[test]
