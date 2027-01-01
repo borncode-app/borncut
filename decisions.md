@@ -5,6 +5,11 @@
 
 ---
 
+## 2027-01-02: First public release and lean FFmpeg build (1.2.1)
+
+- Version 1.2.1 is the first public release. BornCut ships its own smaller `ffmpeg.exe` built from pinned upstream sources (FFmpeg 9.1, x264, dav1d, zlib, LAME 3.100, nv-codec-headers and the MinGW runtime) under GPL v2 or later, without `--enable-small` and without network support because the app and yt-dlp download files themselves.
+- The build enables NVDEC (without cuvid decoders), NVENC, libx264, AAC, MJPG, PCM s16le/f32le, rawvideo and libmp3lame. `installer/ffmpeg.sha256` pins the binary; `BornCut-FFmpeg-source.zip` is published next to each release and listed in `SHA256SUMS.txt`.
+
 ## 2027-01-01: Export names, platform quality levels, list multi-selection (1.2.0)
 
 - Export settings store a Windows-safe output name and one named quality level per platform; old projects map their bitrate to the nearest level. Identical vertical platforms render once and copy the verified file; Instagram peaks are capped at 25 Mbps.

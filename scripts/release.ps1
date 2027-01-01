@@ -2,8 +2,9 @@
 #
 #   scripts\release.ps1 [-Jobs 2] [-NoLaunch]
 #
-# Needs the pinned ffmpeg.exe in the repository root (installer\ffmpeg.sha256).
-# Output: dist-X.Y.Z\ and release-X.Y.Z\ (MSI, portable zip, SHA256SUMS.txt) in the repository root.
+# Needs the pinned ffmpeg.exe in the repository root (installer\ffmpeg.sha256) and
+# BornCut-FFmpeg-source.zip in the repository root (or dist\).
+# Output: dist-X.Y.Z\ and release-X.Y.Z\ (MSI, portable zip, FFmpeg source zip, SHA256SUMS.txt).
 param([int]$Jobs = 2, [switch]$NoLaunch)
 
 $ErrorActionPreference = 'Stop'
@@ -47,6 +48,14 @@ foreach ($line in $crates) {
     if (-not $name -or $name -like 'borncut*') { continue }
     Assert ($notices.Contains("$name $crateVersion |")) "THIRD-PARTY-NOTICES.txt does not list $name $crateVersion"
 }
+
+$sourceZip = Join-Path $repo 'BornCut-FFmpeg-source.zip'
+if (-not (Test-Path -LiteralPath $sourceZip -PathType Leaf)) {
+    $sourceZip = Join-Path $repo 'dist\BornCut-FFmpeg-source.zip'
+}
+Assert (Test-Path -LiteralPath $sourceZip -PathType Leaf) 'BornCut-FFmpeg-source.zip not found in the repository root or dist\'
+& pwsh -NoProfile -ExecutionPolicy Bypass -File tools\lean-ffmpeg\verify-source-bundle.ps1 -Path $sourceZip
+Assert ($LASTEXITCODE -eq 0) 'corresponding-source bundle verification failed'
 
 $dist = Join-Path $repo "dist-$version"
 $out = Join-Path $repo "release-$version"
@@ -192,10 +201,13 @@ Compress-Archive -Path $folder -DestinationPath $zip -CompressionLevel Optimal
 Expand-Archive $zip (Join-Path $work 'zip-check')
 Assert-SameTree $staged (Get-Tree (Join-Path $work "zip-check\BornCut-$version")) 'the zip'
 
-$sums = foreach ($file in $msi, $zip) { "$((Hash $file).ToLower())  $(Split-Path $file -Leaf)" }
+$releaseSource = Join-Path $out 'BornCut-FFmpeg-source.zip'
+Copy-Item -LiteralPath $sourceZip -Destination $releaseSource -Force
+
+$sums = foreach ($file in $msi, $zip, $releaseSource) { "$((Hash $file).ToLower())  $(Split-Path $file -Leaf)" }
 [IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"))
 
 "release: $version ready"
-foreach ($file in (Join-Path $dist 'BornCut.exe'), (Join-Path $dist 'BornCut-cli.exe'), $msi, $zip) {
+foreach ($file in (Join-Path $dist 'BornCut.exe'), (Join-Path $dist 'BornCut-cli.exe'), $msi, $zip, $releaseSource) {
     '{0}  {1,12:N0} bytes  {2}' -f (Hash $file), (Get-Item $file).Length, $file
 }

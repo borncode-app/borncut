@@ -95,7 +95,7 @@ limits and cancellation. No test touches the network.
 
 ## 2. Real-media checks (prior rounds: VFR and round 2)
 
-Run with `native\target\release\BornCut-cli.exe` and real FFmpeg (7.1.1) on this machine. Originals
+Run with `native\target\release\BornCut-cli.exe` and real FFmpeg (9.1 lean build) on this machine. Originals
 are never modified; test clips are hardlinks under `test-output\`.
 
 ### Synthetic variable-frame-rate check — `scripts/make_vfr_fixture.py`, `scripts/verify_vfr_render.py`

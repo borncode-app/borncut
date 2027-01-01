@@ -23,6 +23,7 @@ native/target/
 # ===============================
 ffmpeg.exe
 ffprobe.exe
+BornCut-FFmpeg-source.zip
 yt-dlp.exe
 qjs.exe
 

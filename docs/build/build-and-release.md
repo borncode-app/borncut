@@ -100,23 +100,16 @@ run.
 
 ## FFmpeg
 
-The app ships gyan.dev FFmpeg 7.1.1 "essentials" (GPLv3, 87 MB); its licence and a source notice
-are in `installer\licenses\` and are copied into the dist.
+The app ships BornCut's own lean GPL v2 or later `ffmpeg.exe` (FFmpeg 9.1, x264, dav1d, zlib,
+LAME 3.100 and nv-codec-headers). Its licence and generated third-party notices are in
+`installer\licenses\FFMPEG-COPYING.GPLv2.txt` and `THIRD-PARTY-NOTICES.txt`, copied into `dist\`.
+The build is produced by `.github\workflows\lean-ffmpeg.yml`; `tools\lean-ffmpeg\THIRD-PARTY.md`
+records the pinned components and build configuration.
 
-To fetch it, download
-`https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip`
-(SHA-256 `04861D3339C5EBE38B56C19A15CF2C0CC97F5DE4FA8910E4D47E5E6404E4A2D4`, the value in Microsoft's `winget-pkgs` manifest
-`Gyan.FFmpeg.Essentials` 7.1.1) and copy `bin\ffmpeg.exe` to the repository root. Its SHA-256 is in
+Put the built `ffmpeg.exe` in the repository root (or on `PATH`). Its SHA-256 is in
 `installer\ffmpeg.sha256`; `package.ps1` and `build-msi.ps1` refuse any other `ffmpeg.exe`.
-
-Options measured on 2026-12-31:
-
-| Build | `ffmpeg.exe` | Result |
-| --- | --- | --- |
-| 7.1.1 full (shipped up to next15) | 148.2 MB | |
-| 7.1.1 essentials | 87.4 MB | Same decoded hashes, hardware decode and NVENC; no `libdav1d`, so AV1 decodes 2 to 3.6 times slower. **Shipped**: the slower AV1 is accepted. |
-| 7.1.1 full shared | not measured | Same libraries as DLLs; not expected to be much smaller. |
-| Own build | | No `make`, `pkg-config` or MSYS2 on the build machine. |
+Publish `BornCut-FFmpeg-source.zip` next to the release files and list it in `SHA256SUMS.txt`.
+The earlier gyan.dev 7.1.1 "essentials" build (GPLv3, 87 MB) is no longer used.
 
 ### Current build records (2026-12-30, round 3 + render/analysis optimization, `0.1.0`)
 
@@ -201,17 +194,18 @@ The script refuses uncommitted changes
 under `native\` (except `playback_probe.rs`), checks the version and the crate list in
 `THIRD-PARTY-NOTICES.txt`, runs the tests through `run_isolated.ps1`, builds the two exes from a
 neutral folder so no user path is embedded, stages `dist-X.Y.Z\`, and writes `release-X.Y.Z\`:
-the MSI, the portable zip and `SHA256SUMS.txt`. It compares the MSI (administrative extraction) and
-the zip with the staged folder, and opens the staged app from a folder with spaces and Thai letters
-with an empty data folder and no developer tools on `PATH` (`-NoLaunch` skips this). Nothing is
-installed or uploaded. It needs the pinned `ffmpeg.exe` in the repository root.
+the MSI, the portable zip, `BornCut-FFmpeg-source.zip` (from `dist\`) and `SHA256SUMS.txt`. It
+compares the MSI (administrative extraction) and the zip with the staged folder, and opens the
+staged app from a folder with spaces and Thai letters with an empty data folder and no developer
+tools on `PATH` (`-NoLaunch` skips this). Nothing is installed or uploaded. It needs the pinned
+`ffmpeg.exe` in the repository root and the corresponding-source zip in `dist\`.
 
-### Giving it to someone (FFmpeg GPLv3)
+### Giving it to someone (FFmpeg GPLv2+)
 
-Sending the MSI or zip distributes `ffmpeg.exe`. The licence, build configuration and source
-location travel with it (`installer\licenses\FFmpeg-*`). The sender stays responsible for the
-source being available: FFmpeg commit `db69d06eee` and the external libraries at the versions in
-`FFmpeg-BUILD-README.txt`.
+Sending the MSI or zip distributes `ffmpeg.exe`. The licence and generated notices travel with it
+(`installer\licenses\FFMPEG-COPYING.GPLv2.txt` and `THIRD-PARTY-NOTICES.txt`). The sender stays
+responsible for the source being available: attach `BornCut-FFmpeg-source.zip` to the release next
+to the MSI and portable zip and include it in `SHA256SUMS.txt`.
 
 ### Run from source
 
@@ -247,6 +241,8 @@ git config core.hooksPath .githooks
 falls back to local tags otherwise (with a message). Without a remote only local checks run.
 
 ## Versioning
+
+`1.2.1` - First public release; own smaller GPL v2+ FFmpeg build with corresponding source.
 
 `1.2.0` - Export names, platform quality levels, list multi-selection.
 

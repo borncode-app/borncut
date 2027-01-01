@@ -1,13 +1,13 @@
 # Third-Party Tools and Licences
 
-BornCut Draft 1 does not bundle or redistribute any of the tools below except FFmpeg, which is
-staged into the local `dist\` folder from the developer's machine (`native\package.ps1`) and is not in
-this repository. Nothing here is legal advice; check each project's own licence text before
-distributing a build.
+BornCut bundles its own lean FFmpeg build (`ffmpeg.exe`), built from pinned upstream sources with
+`tools\lean-ffmpeg`. The binary is pinned by SHA-256 in `installer\ffmpeg.sha256` and its
+corresponding source is attached to each release as `BornCut-FFmpeg-source.zip`. Nothing here is
+legal advice; check each project's own licence text before distributing a build.
 
 | Tool | Role | Licence | How BornCut gets it |
 | --- | --- | --- | --- |
-| **FFmpeg** (`ffmpeg.exe`) | Probing, classification frames, HUD scan, rendering, verification, MP3 conversion | LGPL/GPL depending on build (with `libx264` and `libmp3lame` the usual Windows builds are GPL v3) | Not in the repository. The shipped build is gyan.dev 7.1.1 "essentials", pinned by SHA-256 in `installer\ffmpeg.sha256`; `native\package.ps1` copies it from the repo root or `PATH` into `dist\`, refuses another build and warns if none is found. A distributor must meet the FFmpeg licence (source offer, build details) for the binary shipped. `ffprobe.exe` is not used or copied. |
+| **FFmpeg** (`ffmpeg.exe`) | Probing, classification frames, HUD scan, rendering, verification, MP3 conversion | GPL v2 or later (FFmpeg with `--enable-gpl` and x264 GPL v2+; dav1d BSD-2-Clause, zlib, LAME LGPL v2.0, nv-codec-headers MIT-style, MinGW runtime GCC runtime exception / ZPL-2.1) | Built by `.github\workflows\lean-ffmpeg.yml` from the pinned sources (FFmpeg 9.1, x264, dav1d, zlib, LAME 3.100, nv-codec-headers) with MinGW-w64 cross-compilation; no network support, no `--enable-small`. Pinned in `installer\ffmpeg.sha256`; `native\package.ps1` copies it from the repository root or `PATH` into `dist\`, refuses another build and warns if none is found. Licence and generated notices are in `installer\licenses\FFMPEG-COPYING.GPLv2.txt` and `THIRD-PARTY-NOTICES.txt`; the matching source archive is `BornCut-FFmpeg-source.zip` next to each release and in `SHA256SUMS.txt`. `ffprobe.exe` is not used or copied. |
 | **yt-dlp** (`yt-dlp.exe`) | Downloading YouTube audio as MP3 | Unlicense (public domain dedication) | Never bundled. "Get yt-dlp" / `BornCut-cli get-yt-dlp` downloads the unmodified `yt-dlp.exe` asset from the latest `yt-dlp/yt-dlp` GitHub release after checking its SHA-256 against the release asset digest, and saves it in `%LOCALAPPDATA%\BornCut\`. |
 | **QuickJS-NG** (`qjs.exe`) | JavaScript runtime yt-dlp uses for YouTube's player scripts | MIT | Never bundled. Downloaded from the latest `quickjs-ng/quickjs` GitHub release (`qjs-windows-x86_64.exe`, version >= 0.12.0), SHA-256 verified, saved as `qjs.exe` next to `yt-dlp.exe`. |
 | **WiX Toolset 3.11** | Building the MSI installer | Microsoft Reciprocal License (MS-RL) / Common Public License (CPL) for the toolset | Build-time only. `installer\build-msi.ps1` downloads `wix311-binaries.zip` to `installer\.tools\` (git-ignored) and checks SHA-256 `2C1888D5D1DBA377FC7FA14444CF556963747FF9A0A289A3599CF09DA03B9E2E`. Not shipped in `dist\` or the MSI. |

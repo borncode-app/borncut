@@ -13,14 +13,14 @@ dependencies = [
 
 [[package]]
 name = "borncut-cli"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "borncut-core",
 ]
 
 [[package]]
 name = "borncut-core"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "borncut-gui"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "borncut-core",
  "borncut-playback",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "borncut-playback"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "borncut-core",
  "windows",

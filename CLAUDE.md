@@ -12,7 +12,7 @@
 | Name | BornCut |
 | Type | Desktop utility (Windows 10/11 x64, WinUI 3) |
 | Stack | Rust 1.95+ (edition 2024), windows-reactor 0.101 (WinUI 3), windows-pickers, windows-sys (job objects + WinHTTP), FFmpeg (`ffmpeg.exe` only), yt-dlp + QuickJS-NG (downloaded on demand), WiX 3.11 MSI |
-| Version | 1.2.0 |
+| Version | 1.2.1 |
 | License | MIT (application code); third-party tools keep their own licences, see [[docs/third-party]] |
 | Status | `v1` integrates the GUI and engine fixes, Valorant detection, the foreground wheel hook, and 1.0.0 release files. YouTube clip import is pending. |
 

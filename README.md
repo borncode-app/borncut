@@ -1,4 +1,4 @@
-# BornCut 1.2.0
+# BornCut 1.2.1
 
 BornCut finds the highlight shots in your game recordings and exports them as a montage. Apex Legends and Valorant shots are found automatically.
 
@@ -8,11 +8,9 @@ Windows 10 (1809 or later) or Windows 11, 64-bit. Windows "N" editions also need
 
 ## Install
 
-Downloads are not published yet. Until then, build it from source as described in [Build and release](docs/build/build-and-release.md).
-
 Use one of the two:
 
-- **Installer:** run `BornCut-1.2.0-Setup.msi`. It installs for your user only, without administrator rights.
+- **Installer:** run `BornCut-1.2.1-Setup.msi`. It installs for your user only, without administrator rights.
 - **Portable:** right-click the zip > Properties > tick **Unblock** if shown, then extract it and run `BornCut.exe`.
 
 BornCut is not signed. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**. Do this only for files you got from someone you trust. `SHA256SUMS.txt` lists the expected checksums; compare with `Get-FileHash <file>` in PowerShell.
@@ -53,7 +51,7 @@ Adding a clip from a YouTube link downloads that video, or the time range you ch
 
 ## Licences
 
-The `.txt` files beside `BornCut.exe` cover the third-party parts. FFmpeg (`ffmpeg.exe`) is GPLv3: see `FFmpeg-NOTICE.txt` for its version and source.
+The `.txt` files beside `BornCut.exe` cover the third-party parts. FFmpeg (`ffmpeg.exe`) is GPLv2 or later: see `FFMPEG-COPYING.GPLv2.txt` and `THIRD-PARTY-NOTICES.txt`. Its corresponding source, `BornCut-FFmpeg-source.zip`, is attached to each release.
 
 BornCut's own code is [MIT](LICENSE).
 
