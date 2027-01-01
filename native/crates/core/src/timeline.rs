@@ -1,6 +1,6 @@
 //! Timeline export for real editors: Final Cut Pro 7 XML (xmeml version 5).
 //!
-//! Premiere Pro, VEGAS Pro and DaVinci Resolve all document FCP7 XML import (see
+//! Premiere Pro and VEGAS Pro document FCP7 XML import (see
 //! `docs/features/timeline-export.md` for the vendor links and menu paths). The file references
 //! the ORIGINAL clips, never rendered pieces, so every cut can be extended in the editor.
 //!
@@ -1098,8 +1098,7 @@ fn copy_with_progress(
 pub fn app_note(app: TimelineApp) -> &'static str {
     match app {
         TimelineApp::Premiere => "Premiere Pro: File > Import",
-        TimelineApp::Vegas => "VEGAS Pro: File > Import > Final Cut Pro 7/DaVinci Resolve (*.xml)",
-        TimelineApp::Resolve => "DaVinci Resolve: File > Import Timeline",
+        TimelineApp::Vegas => "VEGAS Pro: File > Import > Final Cut Pro 7 (*.xml)",
     }
 }
 
@@ -1556,7 +1555,7 @@ mod tests {
         let job = TimelineJob {
             project: &project,
             montage: &montage,
-            app: TimelineApp::Resolve,
+            app: TimelineApp::Premiere,
             ffmpeg: Path::new("ffmpeg"),
             out_dir: &out,
             copy_media: false,
@@ -1582,7 +1581,7 @@ mod tests {
         let job = TimelineJob {
             project: &broken,
             montage: &montage,
-            app: TimelineApp::Resolve,
+            app: TimelineApp::Premiere,
             ffmpeg: Path::new("ffmpeg"),
             out_dir: &out,
             copy_media: false,
@@ -1748,11 +1747,7 @@ mod tests {
         project.export.music_level = 60;
         let montage = build_montages(&project, MontageMode::All, GameId::Apex).remove(0);
         let mut number = 0;
-        for app in [
-            TimelineApp::Premiere,
-            TimelineApp::Vegas,
-            TimelineApp::Resolve,
-        ] {
+        for app in [TimelineApp::Premiere, TimelineApp::Vegas] {
             for (game_muted, music_muted) in [(false, false), (true, false), (false, true)] {
                 project.export.game_muted = game_muted;
                 project.export.music_muted = music_muted;
@@ -1793,11 +1788,7 @@ mod tests {
     #[test]
     fn app_notes_list_vendor_menu_paths() {
         assert!(app_note(TimelineApp::Premiere).contains("File > Import"));
-        assert!(
-            app_note(TimelineApp::Vegas)
-                .contains("File > Import > Final Cut Pro 7/DaVinci Resolve")
-        );
-        assert!(app_note(TimelineApp::Resolve).contains("File > Import Timeline"));
+        assert!(app_note(TimelineApp::Vegas).contains("File > Import > Final Cut Pro 7 (*.xml)"));
     }
 
     #[test]

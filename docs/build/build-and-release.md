@@ -283,9 +283,7 @@ NVENC+software 4/3, x264+CUDA 3/2, x264+software 2/2 H/V; single-pass when cuts 
 size; decode threads 4/8/4/4; x264 output threads `min(12, CPUs)` / `min(8, CPUs)`), vertical
 crop-first `exact=1`, below-normal FFmpeg priority for render and verification, hybrid Apex scan
 (1 CUDA + up to 2 software workers, CUDA failure retried once in software), verifier default
-sampling for all production chunk sizes `(2, 3, 4, 6)` (22 Python tests), `scripts\benchmark_render.py`
-and the Resolve 20.3 Free comparison kit (`scripts\benchmark_process.ps1`,
-`docs\integrations\resolve-benchmark-kit.md`; Resolve never launched, no Resolve timings),
+sampling for all production chunk sizes `(2, 3, 4, 6)` (22 Python tests), `scripts\benchmark_render.py`,
 rebuilt `dist\` and MSI (built only, not executed). Known gaps: the default hardware path exceeds
 1 GB private/commit (1926–2189 MB) and reserves ~1.25–1.52 GB GPU delta; software fallback stays
 near 1 GB private (1030–1040 MB) and ~0.11 GB GPU but measured 1.84–1.89x under load (2.26x long

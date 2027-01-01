@@ -316,7 +316,7 @@ units (`1.0 MB` = 1,000,000 bytes, matching BornCompress).
     `Video bitrate` + Slider (5-50, step 1, default 12) with the value `12 Mbps` beside it.
   - **Outputs**: `YouTube 1920x1080` / `Vertical 1080x1920` checkboxes, `Discord` checkbox + target MB
     NumberBox (default 19) + `MB`, `Editor timeline` checkbox + app ComboBox (`Premiere Pro`,
-    `VEGAS Pro`, `DaVinci Resolve`) + `Copy media beside XML` checkbox with `Copy size: X | Y free`
+    `VEGAS Pro`) + `Copy media beside XML` checkbox with `Copy size: X | Y free`
     (red when it does not fit).
   - **Song**: title and duration (or `No song`), missing-file status, and a `Change song` link to Clips.
   - **Levels**: `Game audio` and `Music` rows, each with a Slider (0-100, step 5, 240 px), `{value}%`,

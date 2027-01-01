@@ -35,7 +35,7 @@ After **Sync to beat**, drag a downbeat or choose **Set as downbeat** to correct
 
 ## Exports
 
-YouTube (1920x1080, 60 fps), TikTok, Instagram and Facebook (1080x1920, 60 fps) each with Standard, High or Highest quality, Discord (kept under a size you set), and timelines for Premiere Pro, VEGAS Pro or DaVinci Resolve. Name the export yourself, and existing files are never overwritten.
+YouTube (1920x1080, 60 fps), TikTok, Instagram and Facebook (1080x1920, 60 fps) each with Standard, High or Highest quality, Discord (kept under a size you set), and timelines for Premiere Pro or VEGAS Pro. Name the export yourself, and existing files are never overwritten.
 
 ## Privacy
 

@@ -711,7 +711,7 @@ fn mixed_project(dir: &Path, with_music: bool) -> Project {
 }
 
 #[test]
-fn timeline_exports_for_all_three_apps_round_trip_and_copy_media() {
+fn timeline_exports_for_premiere_and_vegas_round_trip_and_copy_media() {
     borncut_core::testing::isolate();
     let dir = temp_dir("timeline");
     let project = mixed_project(&dir, true);
@@ -719,11 +719,7 @@ fn timeline_exports_for_all_three_apps_round_trip_and_copy_media() {
     let montage = build_montages(&project, MontageMode::All, GameId::Apex).remove(0);
     assert_eq!(montage.shots.len(), 2);
     assert_eq!(sequence_frames(&montage), 360);
-    for app in [
-        TimelineApp::Premiere,
-        TimelineApp::Vegas,
-        TimelineApp::Resolve,
-    ] {
+    for app in [TimelineApp::Premiere, TimelineApp::Vegas] {
         let out = dir.join(format!("out-{}", app.slug()));
         let job = TimelineJob {
             project: &project,
@@ -731,7 +727,7 @@ fn timeline_exports_for_all_three_apps_round_trip_and_copy_media() {
             app,
             ffmpeg: &ffmpeg,
             out_dir: &out,
-            copy_media: app == TimelineApp::Resolve,
+            copy_media: app == TimelineApp::Vegas,
             sequence_name: Some(format!("BornCut {}", app.display_name())),
         };
         let report = export_timeline(&job, &CancelFlag::new(), &mut |_| {}).unwrap();
@@ -757,7 +753,7 @@ fn timeline_exports_for_all_three_apps_round_trip_and_copy_media() {
         assert!(xml.contains("clipitem-m1") && xml.contains("Audio Levels"));
         assert!(!xml.contains("clipitem-v-s") || !xml.contains("Assist"));
         assert!(!xml.contains("<name>Checkbox</name>"));
-        if app == TimelineApp::Resolve {
+        if app == TimelineApp::Vegas {
             assert!(report.media_dir.is_some());
             let media = report.media_dir.unwrap();
             assert!(

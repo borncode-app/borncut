@@ -441,7 +441,6 @@ pub enum TimelineApp {
     #[default]
     Premiere,
     Vegas,
-    Resolve,
 }
 
 impl TimelineApp {
@@ -449,7 +448,6 @@ impl TimelineApp {
         match self {
             Self::Premiere => "Premiere Pro",
             Self::Vegas => "VEGAS Pro",
-            Self::Resolve => "DaVinci Resolve",
         }
     }
 
@@ -457,7 +455,6 @@ impl TimelineApp {
         match self {
             Self::Premiere => "premiere",
             Self::Vegas => "vegas",
-            Self::Resolve => "resolve",
         }
     }
 
@@ -465,7 +462,6 @@ impl TimelineApp {
         match text.trim().to_ascii_lowercase().as_str() {
             "premiere" | "premiere-pro" | "premierepro" => Some(Self::Premiere),
             "vegas" | "vegas-pro" | "vegaspro" => Some(Self::Vegas),
-            "resolve" | "davinci" | "davinci-resolve" => Some(Self::Resolve),
             _ => None,
         }
     }
@@ -1157,7 +1153,7 @@ impl Project {
 
     pub fn from_json(text: &str) -> Result<Self, String> {
         // Check the schema before deserializing so a future file gives a clear message.
-        let value: serde_json::Value = serde_json::from_str(text)
+        let mut value: serde_json::Value = serde_json::from_str(text)
             .map_err(|error| format!("Not a BornCut project: {error}"))?;
         let schema = value
             .get("schema")
@@ -1168,7 +1164,28 @@ impl Project {
                 "Unsupported project version {schema}. This build reads version {PROJECT_SCHEMA}."
             ));
         }
+        // Projects saved with the removed DaVinci Resolve timeline output open with the
+        // timeline output unticked and the default editor, never another editor silently.
+        let mut legacy_resolve = false;
+        if let Some(value) = value.as_object_mut()
+            && let Some(export) = value
+                .get_mut("export")
+                .and_then(serde_json::Value::as_object_mut)
+            && let Some(app) = export.get_mut("timeline_app")
+            && let Some(text) = app.as_str()
+            && matches!(
+                text.trim().to_ascii_lowercase().as_str(),
+                "resolve" | "davinci" | "davinci-resolve"
+            )
+        {
+            legacy_resolve = true;
+            *app = serde_json::Value::String("premiere".to_string());
+        }
         let mut project: Self = serde_json::from_value(value).map_err(|error| error.to_string())?;
+        if legacy_resolve {
+            project.export.timeline = false;
+            project.export.timeline_app = TimelineApp::Premiere;
+        }
         project.schema = PROJECT_SCHEMA;
         project.repair_ids();
         Ok(project)
@@ -1941,17 +1958,36 @@ mod tests {
     }
 
     #[test]
+    fn legacy_resolve_project_opens_with_timeline_unticked_and_premiere_selected() {
+        let legacy = serde_json::json!({
+            "schema": 1,
+            "name": "Old Resolve cut",
+            "export": {
+                "timeline": true,
+                "timeline_app": "resolve",
+                "copy_media": true
+            }
+        });
+        let project = Project::from_json(&legacy.to_string()).unwrap();
+        assert!(!project.export.timeline);
+        assert_eq!(project.export.timeline_app, TimelineApp::Premiere);
+        assert!(project.export.copy_media, "other settings stay untouched");
+        // A saved Resolve value never survives a reload or turns into another editor's export.
+        let saved = project.to_json().unwrap();
+        assert!(!saved.contains("resolve"));
+        let again = Project::from_json(&saved).unwrap();
+        assert_eq!(again.export.timeline_app, TimelineApp::Premiere);
+        assert!(!again.export.timeline);
+    }
+
+    #[test]
     fn timeline_app_and_game_slugs_round_trip() {
         assert_eq!(
             TimelineApp::from_slug("premiere"),
             Some(TimelineApp::Premiere)
         );
         assert_eq!(TimelineApp::from_slug("VEGAS"), Some(TimelineApp::Vegas));
-        assert_eq!(
-            TimelineApp::from_slug("davinci-resolve"),
-            Some(TimelineApp::Resolve)
-        );
-        assert_eq!(TimelineApp::from_slug("final-cut"), None);
+        assert_eq!(TimelineApp::from_slug("davinci-resolve"), None);
         for game in GameId::ALL {
             assert_eq!(GameId::from_slug(game.slug()), Some(game));
         }

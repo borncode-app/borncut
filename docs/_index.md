@@ -44,8 +44,7 @@
 | `docs/integrations/ffmpeg.md` [[docs/integrations/ffmpeg]] | Single `ffmpeg.exe`: discovery, call shapes (NVENC/NVDEC probes), time mapping, audio PTS-gap compensation, decode selection/tuning matrix and chunked rendering, below-normal render/verify, slim build component list |
 | `docs/integrations/youtube-music.md` [[docs/integrations/youtube-music]] | yt-dlp + QuickJS-NG download, link rules, invocation, safe file names, real fetch |
 | `docs/integrations/youtube-video.md` [[docs/integrations/youtube-video]] | Clip from a finished video or stream: links, range download, files, refusals |
-| `docs/integrations/timeline-export.md` [[docs/integrations/timeline-export]] | FCP7 XML for Premiere/VEGAS/Resolve, structure, how timeline edits/song offset appear, markers (beat markers/mutes not exported), copy media, VFR notes, samples |
-| `docs/integrations/resolve-benchmark-kit.md` [[docs/integrations/resolve-benchmark-kit]] | DaVinci Resolve 20.3 Free comparison kit: 124-cut Resolve XML, official codec limits, exact Free Deliver steps, process sampler, BornCut B1/B2 reference measurements, R1 not measured (Resolve not launched) |
+| `docs/integrations/timeline-export.md` [[docs/integrations/timeline-export]] | FCP7 XML for Premiere/VEGAS, structure, how timeline edits/song offset appear, markers (beat markers/mutes not exported), copy media, VFR notes, samples |
 
 ## Build, Packaging & Testing
 

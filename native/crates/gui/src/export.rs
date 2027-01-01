@@ -220,10 +220,9 @@ impl App {
         let app_index = match export.timeline_app {
             TimelineApp::Premiere => 0,
             TimelineApp::Vegas => 1,
-            TimelineApp::Resolve => 2,
         };
         let timeline_app = ComboBox::new()
-            .items_source(["Premiere Pro", "VEGAS Pro", "DaVinci Resolve"])
+            .items_source(["Premiere Pro", "VEGAS Pro"])
             .selected_index(Some(app_index))
             .width(OUTPUT_CONTROL_WIDTH)
             .automation_name("Timeline app")

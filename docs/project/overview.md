@@ -6,14 +6,14 @@
 
 ## Purpose
 
-BornCut scans a folder of recorded game clips (NVIDIA ShadowPlay DVR files and similar), classifies each clip by game (Apex Legends, Valorant, Unknown), detects shots in Apex Legends footage from the HUD and audio, lets the user review, reorder and trim the shots on a mouse-first montage timeline, preview it through a cached proxy, and exports finished montages (YouTube 1920x1080, Vertical 1080x1920, Discord size-capped) plus Final Cut Pro 7 XML timelines for Premiere Pro, VEGAS Pro and DaVinci Resolve. An optional song (local file or YouTube link) is mixed under the game audio.
+BornCut scans a folder of recorded game clips (NVIDIA ShadowPlay DVR files and similar), classifies each clip by game (Apex Legends, Valorant, Unknown), detects shots in Apex Legends footage from the HUD and audio, lets the user review, reorder and trim the shots on a mouse-first montage timeline, preview it through a cached proxy, and exports finished montages (YouTube 1920x1080, Vertical 1080x1920, Discord size-capped) plus Final Cut Pro 7 XML timelines for Premiere Pro and VEGAS Pro. An optional song (local file or YouTube link) is mixed under the game audio.
 
 Draft 1 is the first complete, verified vertical slice. It is intentionally limited (see "Not in Draft 1"). The `timeline` branch (code/release commit `e13b847`, base `main` `b965498`) adds the montage timeline editor, its core edit/proxy/media plumbing, manual song beat markers, the upright brand kit and a Fit-mode trim zoom lock (`e13b847`); it is not merged into `main`.
 
 ## Target Users
 
 - Apex Legends players with a folder of ShadowPlay DVR recordings who want a knock/fight/elimination montage without scrubbing every clip
-- Editors who want the cuts placed on a timeline in Premiere Pro, VEGAS Pro or DaVinci Resolve and then finish the edit there
+- Editors who want the cuts placed on a timeline in Premiere Pro or VEGAS Pro and then finish the edit there
 
 ## Tech Stack
 

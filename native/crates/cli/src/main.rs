@@ -38,7 +38,7 @@ Commands:
       --game <apex-legends|valorant|unknown>   Game for one-game mode
       --name <text>             Output base name (default: project export name or project name)
       --youtube --tiktok --instagram --facebook --vertical --discord <MB>
-      --timeline <premiere|vegas|resolve>
+      --timeline <premiere|vegas>
                                 Render only these targets (default: project targets; --vertical = TikTok)
       --quality standard|high|highest
                                 Video quality for every platform (default: project choices)
@@ -46,7 +46,7 @@ Commands:
       --music <file or https:// YouTube link>
       --copy-media              With --timeline: copy used originals and song beside the XML
       --encoder auto|nvenc|x264
-  export-timeline <project> --app premiere|vegas|resolve [options]
+  export-timeline <project> --app premiere|vegas [options]
       Write an FCP7 XML timeline per montage that references the original clips.
       --out <folder> --mode ... --game ... --copy-media
   get-yt-dlp
@@ -171,7 +171,12 @@ fn parse_game(value: &str) -> Result<GameId, String> {
 }
 
 fn parse_app(value: &str) -> Result<TimelineApp, String> {
-    TimelineApp::from_slug(value).ok_or_else(|| format!("Unknown timeline app {value}."))
+    match value.trim().to_ascii_lowercase().as_str() {
+        "resolve" | "davinci" | "davinci-resolve" => {
+            Err("DaVinci Resolve timeline export was removed. Use premiere or vegas.".to_string())
+        }
+        _ => TimelineApp::from_slug(value).ok_or_else(|| format!("Unknown timeline app {value}.")),
+    }
 }
 
 fn cmd_scan(args: &[String]) -> Result<u8, String> {
@@ -710,7 +715,7 @@ fn cmd_export_timeline(args: &[String]) -> Result<u8, String> {
     let app = parse_app(
         options
             .value("app")
-            .ok_or("export-timeline needs --app premiere|vegas|resolve.")?,
+            .ok_or("export-timeline needs --app premiere|vegas.")?,
     )?;
     let ffmpeg = require_ffmpeg()?;
     let mut project = Project::load(&project_path)?;
@@ -831,6 +836,25 @@ mod tests {
         let mut export = borncut_core::ExportSettings::default();
         apply_export_overrides(&options, &mut export)?;
         Ok(export)
+    }
+
+    #[test]
+    fn cli_rejects_removed_resolve_timeline_app_with_a_clear_error() {
+        for value in ["resolve", "davinci", "DaVinci-Resolve"] {
+            let error = parse_app(value).unwrap_err();
+            assert!(
+                error.contains("DaVinci Resolve timeline export was removed"),
+                "{error}"
+            );
+            assert!(error.contains("premiere or vegas"), "{error}");
+        }
+        assert_eq!(parse_app("premiere").unwrap(), TimelineApp::Premiere);
+        assert_eq!(parse_app("vegas").unwrap(), TimelineApp::Vegas);
+        assert!(
+            parse_app("final-cut")
+                .unwrap_err()
+                .contains("Unknown timeline app")
+        );
     }
 
     #[test]

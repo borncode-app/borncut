@@ -2114,7 +2114,6 @@ impl App {
                 if let Some(index) = index {
                     let app = match index {
                         1 => TimelineApp::Vegas,
-                        2 => TimelineApp::Resolve,
                         _ => TimelineApp::Premiere,
                     };
                     if self.project.export.timeline_app != app {

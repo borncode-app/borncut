@@ -7,6 +7,7 @@ HEVC, VP9, NVDEC, NVENC and MP3 encoding, and its corresponding source attached 
 
 - Clearer YouTube song errors.
 - Show the time left for the whole export beside the progress.
+- Removed DaVinci Resolve timeline export.
 
 ## 1.2.0
 

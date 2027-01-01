@@ -252,7 +252,7 @@ const ACTIONS: &[Action] = &[
         p.export.timeline = !p.export.timeline
     }),
     ("timeline app", |p| {
-        p.export.timeline_app = TimelineApp::Resolve
+        p.export.timeline_app = TimelineApp::Vegas
     }),
     ("copy media", |p| p.export.copy_media = !p.export.copy_media),
     ("output folder", |p| {

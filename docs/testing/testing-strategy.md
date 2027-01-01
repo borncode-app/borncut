@@ -202,10 +202,9 @@ The song-offset fields are covered by Rust tests and the VFR check in section 4.
 Checked files (round 3, current samples regenerated from `test-output\round3\final\final.json`):
 `test-output\final\out\borncut_timeline.xml` (earlier round-2 all-games Premiere export),
 `test-output\final\pergame\apex-legends_timeline.xml`, `test-output\final\pergame\valorant_timeline.xml`,
-and the three samples in `samples\` (`mixed_premiere`, `apex_vegas`, `valorant_resolve`). All pass
+and the two samples in `samples\` (`mixed_premiere`, `apex_vegas`). All pass
 with **max frame round-trip error 0.00 ms**: the round-3 samples are 16 clips / 1947 frames / 32.45 s
-(mixed), 15 clips / 1707 frames / 28.45 s (Apex), 1 clip / 240 frames / 4.00 s (Valorant), song
-included; the earlier round-2 exports were 14 clips / 2289 frames / 38.15 s (mixed) and 13 clips /
+(mixed) and 15 clips / 1707 frames / 28.45 s (Apex), song included; the earlier round-2 exports were 14 clips / 2289 frames / 38.15 s (mixed) and 13 clips /
 2049 frames / 34.15 s (Apex) with 1 clip / 240 frames / 4.00 s (Valorant) before regeneration.
 
 Copy media was exercised on a small project (scratch folder removed after the check): the XML pointed into
@@ -238,7 +237,7 @@ Command: `BornCut-cli render test-output\final\final.json` (release build with t
 - GUI export of the same project (`test-output\final\gui\gui.json` -> `test-output\final\gui\out`): `Export complete` appeared 67.4 s after clicking `Start export` (3 s polling interval); the four outputs have the same byte sizes as the CLI run; each row shows `NVENC, 1 attempt`; the timeline row shows the VFR note for `23.56.14.27` (screenshot `30-gui-export-done.png`).
 - Closing the GUI window during an export (`Exporting 1 of 4`): BornCut exited, the FFmpeg children it had started were gone (the two remaining ffmpeg processes belonged to the separate POC job), `.borncut-tmp-*` was removed and the output folder was empty.
 - Four fresh Apex DVRs analyzed through the GUI: 60.2 s, notice `Analyzed 4 files and added 14 shots.` (screenshots 27, 27b, 28). After relaunch, analyzing the same four files was served from cache with notice `Analyzed 4 files and added 14 shots. 4 files from cache.` (screenshot 29). UI Automation calls were slower while 4 workers saturated the CPU (element list 12.3 s vs 2.1 s idle; tab switch + capture 18.1 s) but the window stayed operable (tab switch, progress, screenshot). That run predates the 2026-12-30 polish round (old 4-worker, normal-priority default); the polish-round measurements in `### Polish round (2026-12-30)` below are the current numbers (2 below-normal workers).
-- Samples (`samples\mixed_premiere`, `samples\apex_vegas`, `samples\valorant_resolve`) were regenerated with the round-2 build and pass `verify_timeline.py` (14/13/1 clips, 2289/2049/240 frames, 0.00 ms, song included). `test-output\final\pergame\apex-legends_timeline.xml` and `valorant_timeline.xml` pass too. The samples were regenerated again from the round-3 project in section 3 (16/15/1 clips, 1947/1707/240 frames).
+- Samples (`samples\mixed_premiere`, `samples\apex_vegas`) were regenerated with the round-2 build and pass `verify_timeline.py` (14/13 clips, 2289/2049 frames, 0.00 ms, song included). `test-output\final\pergame\apex-legends_timeline.xml` and `valorant_timeline.xml` pass too. The samples were regenerated again from the round-3 project in section 3 (16/15 clips, 1947/1707 frames).
 
 ### Polish round (2026-12-30)
 
@@ -413,7 +412,6 @@ round-2 shots. Old round-2 cache entries (carrying `profile_version`, no raw pay
 | --- | --- | --- | --- | --- |
 | `samples\mixed_premiere\borncut_timeline.xml` (Premiere, all games) | 16 (15 Apex + 1 Valorant manual) | 1947 frames (32.45 s) | 16 | PASS, 0.00 ms frame round-trip, song included |
 | `samples\apex_vegas\apex-legends_timeline.xml` (VEGAS, Apex only) | 15 | 1707 frames (28.45 s) | 15 | PASS, 0.00 ms, song included |
-| `samples\valorant_resolve\valorant_timeline.xml` (Resolve, Valorant only) | 1 | 240 frames (4.00 s) | 1 | PASS, 0.00 ms, song included |
 
   The 6 Apex files' POC round-3 cuts: 18 rows, 15 enabled, 1707 frames (matches the Apex sample).
 
@@ -799,7 +797,7 @@ automation/polling.
 `fs::write("pipe:1", ...)` created the stray `native/crates/core/pipe` (NTFS ADS). Test-only
 commit `ee7176e`; no app binary change; test counts unchanged.
 
-#### Final build, Resolve kit status
+#### Final build status
 
 - Build: `dist\` **39 files, 211,924,607 bytes**; `BornCut.exe` 5,456,896 bytes SHA-256
   `4B39C6BE3B9047FDBFA447808AE3A2005A607F9707FBAD9D422EF82C20424520`; `BornCut-cli.exe`
@@ -809,12 +807,7 @@ commit `ee7176e`; no app binary change; test counts unchanged.
   **70,508,544 bytes (70.5 MB)**, SHA-256
   `22EB4DC063F71078AB69A1A3823D8E430BA618B4B580EA4A158282116D91476F`, version 0.1.0, **built
   but never executed**. Full build record: `docs/build/build-and-release.md`.
-- Resolve 20.3 Free comparison kit: `scripts\benchmark_process.ps1`,
-  `docs\integrations\resolve-benchmark-kit.md`, `samples\resolve_benchmark\apex54_resolve.xml`
-  and `short_resolve.xml` (both `verify_timeline.py` OK). Resolve 20.3 was **never launched** and
-  no Resolve settings were changed; there are no Resolve timings; results are labelled
-  "Resolve 20.3 Free" and no "faster than Resolve" claim is made until measured. BornCut was
-  measured beside it (NVENC final 3-run mean 110.999 s / 2.040x; x264 final-build single run
+- BornCut render timings (NVENC final 3-run mean 110.999 s / 2.040x; x264 final-build single run
   331.065 s / 0.684x under desktop load, earlier same-tuning 221.472 s / 1.022x).
 
 ---
@@ -986,7 +979,7 @@ results are not a substitute for a physical-mouse pass.
 - FCP7 XML writes stored slider levels and does not apply mute flags.
 - No MSI was built or run for `timeline` (the release is the assembled `dist-timeline\` folder);
   `installer\assets\hero.bmp` remains placeholder installer art.
-- Real editor import (Premiere Pro, VEGAS Pro, DaVinci Resolve) remains untested.
+- Real editor import (Premiere Pro, VEGAS Pro) remains untested.
 - The 480x270 60 fps proxy is preview-only; exports always render from the original clips.
 
 ---
@@ -1033,10 +1026,8 @@ Additional real checks performed with the GUI (scripts `scripts/ui.ps1`, `script
 
 ### Not verified / known gaps
 
-- **Real-editor import** (Premiere Pro, VEGAS Pro, DaVinci Resolve) is UNTESTED: Resolve 20.3 is
-  installed on this machine (found by folder/registry detection only), Premiere and VEGAS are not;
-  none was launched. The Resolve 20.3 Free comparison kit is prepared but was never run; no
-  Resolve timing exists and no faster-than-Resolve claim is made.
+- **Real-editor import** (Premiere Pro, VEGAS Pro) is UNTESTED: neither editor is installed on
+  this machine; none was launched.
 - **MSI install/uninstall** was not run (the MSI is built only, for `main`; no MSI exists for
   the `timeline` branch).
 - **Timeline branch limits**: `timeline` is not merged into `main`; end-to-end scenario results

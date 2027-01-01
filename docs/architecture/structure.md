@@ -178,7 +178,7 @@ Clips tab (`clips.rs`) renders only game groups that have files; counts use `cou
 | `scan <files or folders...> --project <file>` | Loads the project if it exists, scans into it, saves. |
 | `analyze <project> [--profile auto\|test] [--jobs <n>]` | `auto` runs the game's profile for every game with a detector; `test` uses `TestProfile` on all files. Uses `DetectCache::default()`. `--jobs` defaults to `default_analyze_jobs()` (2 on at least 3 logical CPUs, otherwise 1); `1` forces the sequential software path. With NVDEC available and `jobs >= 2`, `plan_scan_workers` runs 1 CUDA worker + `min(jobs - 1, 2)` software workers (max 3 active; `--jobs 3+` caps at 3 active), a single stream stays software, and a CUDA worker failure retries that file once in software. Prints `N from cache`. |
 | `render <project> [--out <dir>] [--mode all\|one-game\|per-game] [--game <key>] [--youtube] [--vertical] [--discord <MB>] [--timeline <app>] [--bitrate <Mbps>] [--music <file\|URL>] [--copy-media] [--encoder auto\|nvenc\|x264]` | Flags override project settings for this run (and `--music` is stored on the project). Honors saved `game_muted` / `music_muted` (effective levels) and song `offset`; probes encoder once, renders each task, copies media, prints outputs and verification. |
-| `export-timeline <project> --app premiere\|vegas\|resolve [--out <dir>] [--mode ...] [--game ...] [--copy-media]` | Writes FCP7 XML per montage (and copies media when asked); honors the saved song `offset` in the song clip in/out and fade keyframes; beat markers are not exported. |
+| `export-timeline <project> --app premiere\|vegas [--out <dir>] [--mode ...] [--game ...] [--copy-media]` | Writes FCP7 XML per montage (and copies media when asked); honors the saved song `offset` in the song clip in/out and fade keyframes; beat markers are not exported. |
 | `get-yt-dlp` | Downloads/updates `yt-dlp.exe` + `qjs.exe` into `%LOCALAPPDATA%\BornCut\`. |
 
 Exit codes: 0 success, 1 one or more items failed (or a runtime error), 2 usage error. `help` / `--help` prints usage; `--version` prints the version.
@@ -195,7 +195,7 @@ Exit codes: 0 success, 1 one or more items failed (or a runtime error), 2 usage 
 | `native/crates/core/src/apex/rows.rs` | Round-3 selection/merge/length rules (isolated) |
 | `native/crates/core/src/analyze.rs`, `cache.rs` | Raw detection cache, hybrid NVDEC+software parallel analysis (`plan_scan_workers`, max 3 active, CUDA→software retry), re-analysis policy (`detected_enabled`) |
 | `scripts/verify_render_sync.py` | Real montage A/V sync offsets and video time-mapping verification (dev script); default cuts cover both sides of every chunk boundary for production chunk sizes `(2, 3, 4, 6)`, `--all-cuts` for all; `scripts/test_verify_render_sync.py` 22 tests |
-| `scripts/benchmark_render.py`, `scripts/benchmark_process.ps1` | Fixed BornCut render benchmark (CLI + FFmpeg tree) and single-process sampler for the Resolve comparison kit |
+| `scripts/benchmark_render.py` | Fixed BornCut render benchmark (CLI + FFmpeg tree) |
 | `native/crates/gui/src/main.rs` | App shell, state, workers, shortcuts + typing guard, notices, autosave |
 | `native/crates/gui/src/timeline.rs`, `preview.rs`, `player.rs` | Timeline card render + pointer/context/overflow interactions, media and playback workers, trace; compact preview and WMF player |
 | `assets/brand/` | Brand kit: upright three-tier icon SVG/PNG, dark/light lockups, `borncut.ico` (9 sizes), `borncut-preview.png`, README |
