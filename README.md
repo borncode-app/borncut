@@ -8,6 +8,8 @@ Windows 10 (1809 or later) or Windows 11, 64-bit. Windows "N" editions also need
 
 ## Install
 
+Downloads are not published yet. Until then, build it from source as described in [Build and release](docs/build/build-and-release.md).
+
 Use one of the two:
 
 - **Installer:** run `BornCut-1.2.0-Setup.msi`. It installs for your user only, without administrator rights.
@@ -52,3 +54,7 @@ Adding a clip from a YouTube link downloads that video, or the time range you ch
 ## Licences
 
 The `.txt` files beside `BornCut.exe` cover the third-party parts. FFmpeg (`ffmpeg.exe`) is GPLv3: see `FFmpeg-NOTICE.txt` for its version and source.
+
+BornCut's own code is [MIT](LICENSE).
+
+BornCut is not affiliated with or endorsed by Electronic Arts, Respawn, Riot Games, Google, TikTok, Meta or Discord.
