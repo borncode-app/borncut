@@ -271,11 +271,14 @@ pub fn parse_rotation(text: &str) -> u32 {
             }
             video = line.contains("Video: ");
         } else if video {
-            let degrees = line
+            let lower = line.to_ascii_lowercase();
+            let degrees = lower
                 .strip_prefix("displaymatrix: rotation of ")
+                .or_else(|| lower.strip_prefix("display matrix: rotation of "))
                 .and_then(|rest| rest.split_whitespace().next())
                 .or_else(|| {
-                    line.strip_prefix("rotate")
+                    lower
+                        .strip_prefix("rotate")
                         .and_then(|rest| rest.trim_start().strip_prefix(':'))
                         .map(str::trim)
                 })

@@ -41,7 +41,7 @@ For each shot with `start_frame = round(start * 60)`, `end_frame = round(end * 6
 ```
 [-hwaccel cuda -hwaccel_output_format cuda] -threads <tuning decode threads> -ss {seek_frame/60:.6} -t {(lead + N)/60:.6} -i <original clip>        (seek_frame = start_frame - lead)
 ...
--filter_complex_script <temp graph>
+-/filter_complex <temp graph>
 ```
 
 ```

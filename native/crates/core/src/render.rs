@@ -262,7 +262,7 @@ fn cuda_decode_probe(ffmpeg: &Path) -> bool {
         .arg(CUDA_DECODE_THREADS.to_string())
         .arg("-i")
         .arg(&path)
-        .args(["-vf", "hwdownload,format=nv12", "-f", "null", "-"])
+        .args(["-vf", "hwdownload,format=nv12", "-c:v", "rawvideo", "-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -777,7 +777,7 @@ fn build_render_plan_with(
             .any(|shot| !shot.audio.is_default()),
     ));
 
-    args.push(OsString::from("-filter_complex_script"));
+    args.push(OsString::from("-/filter_complex"));
     args.push(OsString::from("__FILTER_SCRIPT__"));
     args.push(OsString::from("-map"));
     args.push(OsString::from("[vout]"));
@@ -1269,7 +1269,7 @@ fn build_chunk_plan_with(
     ));
     filter.push_str("[vcat]format=yuv420p[vout];\n");
 
-    args.push(OsString::from("-filter_complex_script"));
+    args.push(OsString::from("-/filter_complex"));
     args.push(OsString::from("__FILTER_SCRIPT__"));
     args.push(OsString::from("-map"));
     args.push(OsString::from("[vout]"));
@@ -1364,7 +1364,7 @@ pub fn build_mux_plan(job: &RenderJob, list_path: &Path, output: &Path) -> Resul
             .iter()
             .any(|shot| !shot.audio.is_default()),
     );
-    args.push(OsString::from("-filter_complex_script"));
+    args.push(OsString::from("-/filter_complex"));
     args.push(OsString::from("__FILTER_SCRIPT__"));
     args.extend(
         [
@@ -1472,7 +1472,9 @@ pub fn verify_output(
     // A full decode takes long, so it runs under the same cancel watcher as the encode.
     let mut args: Vec<OsString> = ["-v", "error", "-xerror", "-i"].map(OsString::from).into();
     args.push(path.as_os_str().to_owned());
-    args.extend(["-f", "null", "-"].map(OsString::from));
+    args.extend(
+        ["-c:v", "rawvideo", "-c:a", "pcm_s16le", "-f", "null", "-"].map(OsString::from),
+    );
     match run_plan(ffmpeg, &args, path, 0.0, cancel, &mut |_| {}) {
         AttemptOutcome::Done => {}
         AttemptOutcome::Cancelled => {
@@ -5618,6 +5620,9 @@ mod tests {
         assert_eq!(crate::parse_rotation(text), 270);
         let info = crate::parse_media_info(text).unwrap();
         assert_eq!((info.width, info.height), (180, 320));
+        // FFmpeg 9 spells the side-data line with capitals and a space.
+        let ffmpeg9 = "  Stream #0:0: Video: h264, yuv420p, 640x360, 60 fps\n    Side data:\n      Display Matrix: rotation of 90.00 degrees\n";
+        assert_eq!(crate::parse_rotation(ffmpeg9), 90);
     }
 
     #[test]

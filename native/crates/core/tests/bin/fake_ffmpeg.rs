@@ -71,8 +71,8 @@ fn main() {
         fs::write(&output, b"fake-jpeg").unwrap();
         return;
     }
-    // Montage render: ... -filter_complex_script <file> ... -t <duration> <output>
-    let Some(script_path) = value_after(&args, "-filter_complex_script") else {
+    // Montage render: ... -/filter_complex <file> ... -t <duration> <output>
+    let Some(script_path) = value_after(&args, "-/filter_complex") else {
         eprintln!("fake-ffmpeg: unsupported arguments: {}", args.join(" "));
         process::exit(2);
     };

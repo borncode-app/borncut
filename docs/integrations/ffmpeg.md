@@ -23,7 +23,7 @@ Every call goes through `borncut_core::proc` (`CREATE_NO_WINDOW`, no shell), wit
 | Preview (GUI) | not FFmpeg: Windows `MediaPlayer` (WMF) plays the source clip; core `extract_frame` stills are the fallback when the player/audio device is unavailable |
 | Apex video scan | below-normal priority; software: `-hide_banner -loglevel error -nostdin -i <file> -an -sn -vf fps=4,scale=960:540:flags=area,format=gray -f rawvideo -pix_fmt gray pipe:1`; NVDEC variant adds `-hwaccel cuda -hwaccel_output_format cuda -threads 4` before `-i` and prefixes the filter with `hwdownload,format=nv12,` |
 | Apex audio scan | below-normal priority: `-hide_banner -loglevel error -nostdin -i <file> -vn -sn -ac 1 -ar 8000 -f s16le pipe:1` |
-| Montage render, single pass (≤ tuning chunk size, max 6 cuts) | one input per shot with `[-hwaccel cuda -hwaccel_output_format cuda] -threads <4\|8> -ss ... -t ... -i <clip>` (threads before `-ss`; up to 1 s of pre-roll, see Time mapping), `-filter_complex_script <temp>`, `-map [vout] -map [aout]`, x264 or NVENC + AAC, `-frames:v K -t K/60`, `-movflags +faststart`, hidden temp file published on success; runs below-normal priority |
+| Montage render, single pass (≤ tuning chunk size, max 6 cuts) | one input per shot with `[-hwaccel cuda -hwaccel_output_format cuda] -threads <4\|8> -ss ... -t ... -i <clip>` (threads before `-ss`; up to 1 s of pre-roll, see Time mapping), `-/filter_complex <temp>`, `-map [vout] -map [aout]`, x264 or NVENC + AAC, `-frames:v K -t K/60`, `-movflags +faststart`, hidden temp file published on success; runs below-normal priority |
 | Montage render, larger montages (chunked) | sequential chunk renders of at most the tuning's chunk size (2–6 cuts; table below), same per-shot inputs/decode args/filters with x264 output `-threads` cap, video encoded once with x264/NVENC + `pcm_s16le` audio into a MOV chunk; final mux (`build_mux_plan`) reads an ffconcat list with `-f concat -safe 0 -i <list>`, maps `0:v:0` with `-c:v copy` and `[aout]` with `-c:a aac`, music/levels on `0:a` in the final mux (see Chunked rendering); runs below-normal priority |
 | Output verification | below-normal priority: `ffmpeg -hide_banner -i <output>` (metadata probe) then `ffmpeg -v error -xerror -i <output> -f null -` (full decode) |
 | Song conversion (yt-dlp) | yt-dlp runs with `--ffmpeg-location <folder of ffmpeg.exe>` and calls `ffmpeg` to produce MP3 (`--extract-audio --audio-format mp3 --audio-quality 0`) |
@@ -55,7 +55,7 @@ Every tuning fixes input decode threads, chunk size (also the single-pass thresh
 
 `RENDER_CHUNK_CUTS = 6` is the maximum (NVENC + NVDEC horizontal). A montage with at most the tuning's chunk size renders in one pass with `build_render_plan`; larger montages render sequentially in chunks of at most that size:
 
-1. Each chunk is a normal time-based render of its cuts (`build_chunk_plan`: the shared per-shot graph, same inputs, decode args, NVDEC prefix, normalisation and x264 output threads, `-filter_complex_script`, `-map [vout] -map [acat]`, video encoder args, `-pix_fmt yuv420p -r 60 -fps_mode cfr -video_track_timescale 60000`) with the chosen video encoder and bitrate, writing `attempt-<n>-chunk-<i>.mov` with `-c:a pcm_s16le -ar 48000 -ac 2 -f mov -frames:v <chunk frames> -t <chunk duration>` (video encoded once; no AAC yet; music is never mixed into a chunk). Chunk and final-mux invocations run below normal priority and pass `-stats -stats_period 0.25` so chunk progress can be aggregated.
+1. Each chunk is a normal time-based render of its cuts (`build_chunk_plan`: the shared per-shot graph, same inputs, decode args, NVDEC prefix, normalisation and x264 output threads, `-/filter_complex`, `-map [vout] -map [acat]`, video encoder args, `-pix_fmt yuv420p -r 60 -fps_mode cfr -video_track_timescale 60000`) with the chosen video encoder and bitrate, writing `attempt-<n>-chunk-<i>.mov` with `-c:a pcm_s16le -ar 48000 -ac 2 -f mov -frames:v <chunk frames> -t <chunk duration>` (video encoded once; no AAC yet; music is never mixed into a chunk). Chunk and final-mux invocations run below normal priority and pass `-stats -stats_period 0.25` so chunk progress can be aggregated.
 2. A final mux (`build_mux_plan`) reads the ffconcat chunk list with `-f concat -safe 0 -i <list>`, maps the video with `-map 0:v:0 -c:v copy` and the audio filter output `[aout]` with `-c:a aac -b:a <kbps> -ar 48000 -ac 2 -video_track_timescale 60000 -movflags +faststart -frames:v K -t <duration>`, and runs below normal priority. The audio filter graph runs once on `0:a`: game `volume`, optional song (input 1; `atrim=duration=<montage>,asetpts=PTS-STARTPTS,aresample=48000:async=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=<music level>`, then `afade=t=out:st=<end − fade>:d=<fade>` with `end = min(song duration, montage duration)` and `fade = min(2 s, end/2)`), `amix=inputs=2:duration=first:dropout_transition=0:normalize=0`, `alimiter=limit=0.95:level=disabled:latency=1`. `latency=1` compensates FFmpeg `alimiter`'s 5 ms lookahead (`attack=5`, 240 samples at 48 kHz); with `latency` default false every song-mixed render was delayed by +239 samples (+4.98 ms). Measured after the fix, the mixed and no-song renders have exact lag 0 samples and the same 1947 frames / 1,558,528 decoded samples (+928 AAC tail), with identical video stream MD5 `MD5=ca1ff60604365fd55be42cd17f2b9b17`; see `docs/testing/testing-strategy.md` (Round 3) for the mixed/no-song comparison.
 3. Discord retries re-encode the chunks at the lowered bitrate; an NVENC → x264 retry recomputes the x264 tuning (chunk size, decode threads, x264 output threads), so the retry uses the x264 chunk size. Temp chunks and the list live in the per-output `.borncut-tmp-*` work folder and are removed on success, cancel or failure.
 
@@ -63,15 +63,30 @@ After each attempt `verify_output` checks metadata and runs the full decode (`-v
 
 Historical note: the earlier pipeline used `-threads 2` on every cut input (`INPUT_DECODE_THREADS = "2"`) and 12-cut chunks (`RENDER_CHUNK_CUTS = 12`; the POC used the same 12-cut size). A single pass with 124 cuts at 1080p in that pipeline needed about 6.4 GB RSS and failed OOM (`Could not allocate memory`, `get_buffer() failed`), which introduced the chunked path. Those constants are superseded by the per-tuning table above; final numbers are in `docs/features/export.md` (Final optimized render checks) and `docs/testing/testing-strategy.md`.
 
-## Slim FFmpeg: required components
+## Lean FFmpeg build
 
-Draft 1 ships no custom build and `native\package.ps1` stages whatever full `ffmpeg.exe` is available. A slim build (not part of Draft 1) must keep at least the following. Format support beyond this list is optional.
+From 1.2.1 BornCut ships its own lean `ffmpeg.exe` (FFmpeg 9.1, GPL v2 or later) built by
+`.github\workflows\lean-ffmpeg.yml` with the tools in `tools\lean-ffmpeg`. `installer\ffmpeg.sha256`
+pins the binary; the matching `BornCut-FFmpeg-source.zip` is attached to each release and listed in
+`SHA256SUMS.txt`. `installer\licenses\FFMPEG-COPYING.GPLv2.txt` and `THIRD-PARTY-NOTICES.txt` are
+generated by `tools\lean-ffmpeg\make-notices.py` and staged next to the app.
+
+The build enables exactly these encoders: `libx264`, `h264_nvenc`, `aac`, `mjpeg`, `pcm_s16le`,
+`pcm_f32le`, `rawvideo` and `libmp3lame`. It enables `libdav1d`, zlib, `--enable-ffnvcodec`,
+`--enable-nvenc` and `--enable-nvdec` (without cuvid decoders; the app uses `-hwaccel cuda`), keeps
+the built-in decoders/demuxers/muxers/filters, and does not use `--enable-small` or
+`--enable-version3`. Network support is disabled (`--disable-network`): BornCut's YouTube clip code
+downloads HLS parts itself over HTTPS with Rust and passes only local files to FFmpeg for muxing,
+and yt-dlp does its own downloads. The build links FFmpeg 9.1, x264, dav1d 1.5.5, zlib 1.3.2, LAME
+3.100 and nv-codec-headers statically against the MinGW-w64 runtime.
+
+Required components retained by the lean build (format support beyond this list is optional):
 
 **Demuxers / input formats**
 `mov` (MP4, M4V, M4A, M4B, 3GP, MOV), `matroska` (MKV, WebM), `avi`, `flv`, `mpegts` (TS, MTS, M2TS), `mpeg` (MPG, MPEG), `ogg` (OGV, OGG), `asf` (WMV, WMA), `aiff`, `wav`, `mp3`, `aac` (ADTS), `flac`, `image2` (reading is not required, but it is grouped with the thumbnail encoder below), and the `lavfi` input device (for `anullsrc` and the NVENC probe's `color` source).
 
 **Decoders — video**
-`h264` (Apex DVRs and most game clips), `hevc`, `vp8`, `vp9`, `av1` (native decoder or `libdav1d`), `mpeg4`, `mpeg2video`, `msmpeg4v3`/`wmv3`/`vc1`, `flv1`, `theora`, `h263` (3GP). If a format's decoder is dropped, drop its extension from the accepted list.
+`h264` (Apex DVRs and most game clips), `hevc`, `vp8`, `vp9`, `av1` (native decoder or `libdav1d`), `mpeg4`, `mpeg2video`, `msmpeg4` (MS MPEG-4 v3)/`wmv3`/`vc1`, `flv` (Sorenson Spark/H.263), `theora`, `h263` (3GP). If a format's decoder is dropped, drop its extension from the accepted list.
 
 **Decoders — audio**
 `aac`, `mp3`, `opus`, `vorbis`, `flac`, `alac`, `wmav2`, `pcm_s16le`, `pcm_s24le`, `pcm_f32le`, `pcm_s16be` (AIFF), `ac3`, `eac3`. The Opus/Vorbis/AAC/MP3 decoders are also what yt-dlp's audio conversion needs.
@@ -83,13 +98,20 @@ Draft 1 ships no custom build and `native\package.ps1` stages whatever full `ffm
 `setpts`, `fps`, `tpad`, `trim`, `scale`, `crop`, `pad`, `setsar`, `format`, `atrim`, `asetpts`, `aresample`, `aformat`, `apad`, `volume`, `afade`, `amix`, `alimiter`, `concat`, `null`, and `hwdownload` (optional: NVDEC render/analysis decode path); libavfilter sources `anullsrc` and `color`.
 
 **Encoders**
-`libx264` (software H.264, required), `h264_nvenc` (optional; used when the real probe succeeds), `aac` (native), `pcm_s16le` (uncompressed audio in chunk intermediates), `libmp3lame` (MP3 for YouTube songs), `mjpeg` (thumbnails and preview fallback frames).
+`libx264` (software H.264, required), `h264_nvenc` (optional; used when the real probe succeeds), `aac` (native), `pcm_s16le` (uncompressed audio in chunk intermediates and s16le scans), `pcm_f32le` (f32le audio scans), `rawvideo` (HUD/classification frames), `libmp3lame` (MP3 for YouTube songs), `mjpeg` (thumbnails and preview fallback frames).
 
 **Muxers**
-`mp4` (with `faststart`), `mov` (chunk intermediates), `mp3`, `image2`, `rawvideo`, `s16le`, `null`, `lavfi` (for the NVENC probe input).
+`mp4` (with `faststart`), `mov` (chunk intermediates), `mp3`, `image2`, `rawvideo`, `s16le`, `f32le`, `null`, `lavfi` (for the NVENC probe input).
 
 **Libraries / protocols**
 `swscale`, `swresample`, file and pipe protocols; the `cuda` hardwareaccel/NVDEC path is optional (when absent or the probe fails, render and analysis fall back to bounded software decode). No network protocols, no filters such as overlay/zoompan/subtitles, no ffprobe, no ffplay.
+
+### Updating ffmpeg.exe
+
+1. Run the manual `Lean FFmpeg` workflow on `lean-ffmpeg` (a push touching `tools/lean-ffmpeg/**` or the workflow also triggers it) and wait for both jobs to pass.
+2. Download the `lean-ffmpeg` (`ffmpeg.exe`) and `lean-ffmpeg-source` (`BornCut-FFmpeg-source.zip`) artifacts from the run and record both SHA-256 hashes.
+3. Put `ffmpeg.exe` in the repository root (it is git-ignored, not committed), update `installer\ffmpeg.sha256`, and commit any regenerated `installer\licenses` files. Never ship a new binary with an old source bundle.
+4. For a release, place `BornCut-FFmpeg-source.zip` beside the MSI, portable zip and `SHA256SUMS.txt`; `scripts\release.ps1` copies it from `dist\` and adds its hash to `SHA256SUMS.txt`.
 
 ## Failure handling
 

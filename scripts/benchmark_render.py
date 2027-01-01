@@ -33,7 +33,7 @@ Per run
   (recursive size for directories); leftovers are reported and expected to be gone after exit.
   Write bytes are per-process io_counters().write_bytes deltas summed over CLI + FFmpeg.
 * Stages: each FFmpeg child's cmdline is read once and classified. `chunk` = video encode
-  chunk (output `.mov` with -filter_complex_script; a single-pass encode `.mp4` with the same
+  chunk (output `.mov` with -/filter_complex; a single-pass encode `.mp4` with the same
   flag is also counted here so small montages do not land in verify), `mux` = -f concat,
   else `verify` (metadata probe/full decode). Stage seconds are sums of observed child
   lifetimes; uncovered = max(0, wall - sum); chunk overlap is reported separately.
@@ -635,7 +635,7 @@ def classify_ffmpeg(cmdline):
         return "unknown"
     args = list(cmdline)
     output = args[-1].lower() if args else ""
-    has_script = "-filter_complex_script" in args
+    has_script = "-/filter_complex" in args or "-filter_complex_script" in args
     if has_script and output.endswith(".mov"):
         return "chunk"
     for i in range(len(args) - 1):
