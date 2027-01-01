@@ -199,11 +199,11 @@ try {
     Assert-Check ($version.Text -notmatch "--enable-small") "build does not use --enable-small"
     Assert-Check ($version.Text -match "--disable-network") "build disables network"
     $license = Invoke-Ffmpeg $ffmpeg @("-hide_banner", "-L")
-    Assert-Check ($license.Code -eq 0 -and $license.Text -match "GNU General Public License" -and $license.Text -match "version 2 or later") "license is GPL version 2 or later"
+    Assert-Check ($license.Code -eq 0 -and $license.Text -match "GNU General Public License" -and $license.Text -match "either version 2 of the License") "license is GPL version 2 or later"
 
     $decoders = (Invoke-Ffmpeg $ffmpeg @("-hide_banner", "-decoders")).Text
     foreach ($name in @(
-        "libdav1d", "av1", "h264", "hevc", "vp9", "vp8", "mpeg4", "mpeg2video", "msmpeg4v3", "wmv3", "vc1", "flv1", "theora", "h263", "mjpeg",
+        "libdav1d", "av1", "h264", "hevc", "vp9", "vp8", "mpeg4", "mpeg2video", "msmpeg4", "wmv3", "vc1", "flv", "theora", "h263", "mjpeg",
         "aac", "mp3", "flac", "vorbis", "opus", "alac", "wmav2", "pcm_s16le", "pcm_s24le", "pcm_f32le", "pcm_s16be", "ac3", "eac3"
     )) {
         Assert-Check (Test-ListName $decoders $name) "decoder listed: $name"
@@ -390,7 +390,8 @@ try {
     if (Test-Path -LiteralPath $mp3) {
         $mp3Probe = Get-ProbeText $mp3
         Assert-Check ([bool]($mp3Probe -match "Audio: mp3")) "probe MP3"
-        [void](Assert-DecodeClean "decode MP3" $mp3 0 -OutputOptions @("-f", "null", "-"))
+        $mp3Decode = Invoke-Ffmpeg $ffmpeg @("-hide_banner", "-v", "error", "-xerror", "-i", $mp3, "-f", "null", "-")
+        Assert-Check ($mp3Decode.Code -eq 0 -and $mp3Decode.StdErr.Trim().Length -eq 0) "decode MP3"
     }
 
     $rawOut = Join-Path $work "frame.gray"
