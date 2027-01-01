@@ -11,6 +11,8 @@ pub mod plan;
 mod scrub;
 #[cfg(test)]
 mod song_preview_tests;
+#[cfg(test)]
+mod sync_measure;
 mod surface;
 mod trace;
 mod video;

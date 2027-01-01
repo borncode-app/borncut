@@ -284,6 +284,9 @@ impl Pcm {
         let end = self.base + self.data.len() as i64;
         if (self.data.is_empty() && self.ended) || from < self.base || from > end + RATE {
             self.data.clear();
+            // The emptied buffer holds nothing; without this the old position would make the
+            // fill loop below think enough samples were already buffered and output silence.
+            self.base = 0;
             // Land early so the decoder has settled by `from`.
             let seeked = source.seek((from - RATE / 10) as f64 / RATE as f64);
             trace::event(format_args!(
@@ -364,6 +367,72 @@ pub struct Clock {
     pub at: Instant,
     pub running: bool,
     pub primed: bool,
+}
+
+/// Measurement only: each `IAudioClock::GetPosition` result, for comparing the shown picture
+/// with the device position and for the QPC timestamp the clock reports.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub struct ClockSample {
+    pub at: Instant,
+    pub query_started: Instant,
+    pub sample: i64,
+    pub position: u64,
+    pub qpc_age_us: f64,
+    pub running: bool,
+}
+
+#[cfg(test)]
+static CLOCK_SAMPLES: Mutex<Vec<ClockSample>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn take_clock_samples() -> Vec<ClockSample> {
+    std::mem::take(&mut *lock(&CLOCK_SAMPLES))
+}
+
+#[cfg(test)]
+fn qpc_now() -> i64 {
+    unsafe {
+        let mut value = 0i64;
+        let _ = windows::Win32::System::Performance::QueryPerformanceCounter(&mut value);
+        value
+    }
+}
+
+#[cfg(test)]
+fn qpc_frequency() -> i64 {
+    unsafe {
+        let mut value = 0i64;
+        let _ = windows::Win32::System::Performance::QueryPerformanceFrequency(&mut value);
+        value
+    }
+}
+
+/// Measurement only: what Windows reports for the current default output endpoint.
+#[cfg(test)]
+pub(crate) fn device_latency_report() -> String {
+    unsafe {
+        let Ok(device) = Device::open() else {
+            return "no output device".into();
+        };
+        let latency = device.client.GetStreamLatency().unwrap_or(-1);
+        let (mut default_period, mut minimum_period) = (0i64, 0i64);
+        let _ = device
+            .client
+            .GetDevicePeriod(Some(&mut default_period), Some(&mut minimum_period));
+        format!(
+            "id={} buffer_frames={} ({:.2} ms) stream_latency={} ({:.2} ms) device_period={} ({:.2} ms) minimum_period={} ({:.2} ms)",
+            device.id,
+            device.size,
+            device.size as f64 / RATE as f64 * 1000.0,
+            latency,
+            latency.max(0) as f64 / 10_000.0,
+            default_period,
+            default_period.max(0) as f64 / 10_000.0,
+            minimum_period,
+            minimum_period.max(0) as f64 / 10_000.0,
+        )
+    }
 }
 
 struct State {
@@ -506,6 +575,42 @@ impl Audio {
         lock(&self.shared.state).clock
     }
 
+    /// Measurement only: consumes the ring up to timeline `frame` as playback would, so the
+    /// mixer keeps producing the following blocks without an audio device or a seek.
+    #[cfg(test)]
+    pub(crate) fn advance_to(&self, frame: i64) {
+        let target = frame * SPF;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut state = lock(&self.shared.state);
+        assert!(
+            state.ring.start <= target,
+            "advance_to({frame}) behind ring start {}",
+            state.ring.start
+        );
+        while state.ring.start < target {
+            let drop = ((target - state.ring.start) as usize).min(state.ring.data.len());
+            if drop > 0 {
+                state.ring.data.drain(..drop);
+                state.ring.start += drop as i64;
+                self.shared.wake.notify_all();
+            }
+            if state.ring.start >= target {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the mixer did not reach frame {frame} (ring start {})",
+                state.ring.start
+            );
+            state = self
+                .shared
+                .wake
+                .wait_timeout(state, Duration::from_millis(10))
+                .unwrap()
+                .0;
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn mixed_samples(&self, frame: i64, count: usize) -> Vec<[f32; 2]> {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -583,6 +688,22 @@ fn mix(shared: &Shared) {
     let mut song_epoch = None;
     let mut block = Vec::new();
     let mut released = 0;
+    #[cfg(test)]
+    let slow_ms: u64 = std::env::var("BORNCUT_CLOCK_SLOW_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    #[cfg(test)]
+    let stall_frame: Option<i64> = std::env::var("BORNCUT_CLOCK_STALL_FRAME")
+        .ok()
+        .and_then(|value| value.parse().ok());
+    #[cfg(test)]
+    let stall_ms: u64 = std::env::var("BORNCUT_CLOCK_STALL_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    #[cfg(test)]
+    let mut stalled = false;
     loop {
         let (plan, epoch, remixed, at) = {
             let mut state = lock(&shared.state);
@@ -606,6 +727,19 @@ fn mix(shared: &Shared) {
                     .0;
             }
         };
+        #[cfg(test)]
+        {
+            if let Some(frame) = stall_frame
+                && !stalled
+                && at / SPF >= frame
+            {
+                stalled = true;
+                thread::sleep(Duration::from_millis(stall_ms));
+            }
+            if slow_ms > 0 {
+                thread::sleep(Duration::from_millis(slow_ms));
+            }
+        }
         let Some(index) = plan.clip_at(at / SPF) else {
             // Past the end of a shorter plan.
             continue;
@@ -885,6 +1019,10 @@ fn play(shared: &Shared, silent: bool) {
     let mut timer: Option<(Instant, i64)> = None;
     let mut checked = Instant::now();
     let mut was_running = false;
+    #[cfg(test)]
+    let mut play_started: Option<Instant> = None;
+    #[cfg(test)]
+    let mut injected_change = false;
     loop {
         match &device {
             Some(device) if started => unsafe {
@@ -897,6 +1035,24 @@ fn play(shared: &Shared, silent: bool) {
             default_output()
         } else {
             None
+        };
+        #[cfg(test)]
+        let default = {
+            let mut default = default;
+            if due
+                && device.is_some()
+                && !injected_change
+                && let Ok(seconds) = std::env::var("BORNCUT_CLOCK_DEVICE_CHANGE_SECS")
+                    .ok()
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .ok_or(())
+                && play_started.is_some_and(|started| started.elapsed().as_secs_f64() >= seconds)
+            {
+                // Simulated default-endpoint change: the next should_reopen sees another id.
+                default = Some("simulated-other-output".into());
+                injected_change = true;
+            }
+            default
         };
         let mut state = lock(&shared.state);
         if state.quit {
@@ -919,6 +1075,10 @@ fn play(shared: &Shared, silent: bool) {
         }
         let pressed_play = state.run && !was_running;
         was_running = state.run;
+        #[cfg(test)]
+        if pressed_play && play_started.is_none() {
+            play_started = Some(Instant::now());
+        }
         if !silent {
             let open = device.as_ref().map(|device| device.id.as_str());
             if should_reopen(open, default.as_deref(), checked.elapsed(), pressed_play) {
@@ -999,6 +1159,8 @@ fn play(shared: &Shared, silent: bool) {
                     started = false;
                 }
                 let (mut position, mut counter) = (0u64, 0u64);
+                #[cfg(test)]
+                let (query_started, qpc_freq) = (Instant::now(), qpc_frequency());
                 if device
                     .clock
                     .GetPosition(&mut position, Some(&mut counter))
@@ -1008,6 +1170,23 @@ fn play(shared: &Shared, silent: bool) {
                     state.clock.sample = state.from + played;
                     state.clock.at = Instant::now();
                     state.clock.running = started && position > 0;
+                    #[cfg(test)]
+                    {
+                        let qpc_after = qpc_now();
+                        let counter_counts =
+                            (counter as i128 * qpc_freq as i128 / 10_000_000) as i64;
+                        let qpc_age_us = (qpc_after as f64 - counter_counts as f64)
+                            / qpc_freq.max(1) as f64
+                            * 1_000_000.0;
+                        lock(&CLOCK_SAMPLES).push(ClockSample {
+                            at: state.clock.at,
+                            query_started,
+                            sample: state.clock.sample,
+                            position,
+                            qpc_age_us,
+                            running: state.clock.running,
+                        });
+                    }
                 }
             }
         } else {
@@ -1467,6 +1646,59 @@ mod volume_tests {
         assert_eq!(underruns, 0);
         assert!(notice.is_some() || clock.sample > 48_000);
         drop(audio);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod reader_reuse_tests {
+    use super::*;
+
+    fn rms(samples: &[[f32; 2]]) -> f32 {
+        (samples.iter().map(|s| s[0] * s[0] + s[1] * s[1]).sum::<f32>() / (samples.len() * 2) as f32).sqrt()
+    }
+
+    fn read(pcm: &mut Pcm, from: i64, count: usize) -> Vec<[f32; 2]> {
+        let mut out = vec![[0.0f32; 2]; count];
+        pcm.read(from, count, |i, value| out[i] = value);
+        out
+    }
+
+    /// Media Foundation can report end of stream after seeking a reader that was already used.
+    /// The game reader is cached across shots, so a shot after a seek must still have sound.
+    #[test]
+    fn a_reused_reader_keeps_game_audio_after_a_backward_seek() {
+        let Some(ffmpeg) = borncut_core::find_ffmpeg() else {
+            return;
+        };
+        let _ = mf::init_thread();
+        let dir = PathBuf::from(
+            std::env::var_os("BORNCUT_DATA_DIR").unwrap_or_else(|| std::env::temp_dir().into()),
+        )
+        .join(format!("reader-reuse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tone.m4a");
+        let status = Command::new(&ffmpeg)
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("sine=frequency=440:sample_rate=48000:duration=110")
+            .args(["-c:a", "aac", "-b:a", "192k"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut pcm = Pcm::open(&path);
+        assert!(!pcm.failed);
+        let first = read(&mut pcm, 7 * RATE, 4800);
+        let far = read(&mut pcm, 100 * RATE, 4800);
+        let again = read(&mut pcm, 7 * RATE, 4800);
+        let ahead = read(&mut pcm, 7 * RATE + 4800, 4800);
+        assert!(rms(&first) > 0.02, "first read silent");
+        assert!(rms(&far) > 0.02, "forward seek silent");
+        assert!(rms(&again) > 0.02, "backward seek silent");
+        assert!(rms(&ahead) > 0.02, "read after backward seek silent");
+        for (a, b) in first.iter().zip(&again) {
+            assert!((a[0] - b[0]).abs() < 0.01, "content changed after backward seek");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
